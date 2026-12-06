@@ -1,178 +1,241 @@
 package com.buylist.app.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Autorenew
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.buylist.app.model.BuyItem
+import com.buylist.app.model.RecurrenceMode
 import com.buylist.app.ui.components.ProductThumbnail
-import com.buylist.app.ui.theme.formatDatePtBr
-import com.buylist.app.ui.theme.formatPrice
-import com.buylist.app.ui.theme.formatRemainingCyclePtBr
+import com.buylist.app.ui.state.StockSubTab
+import com.buylist.app.ui.theme.BuyListIcons
+import com.buylist.app.ui.theme.ExpressiveMotion
+import com.buylist.app.ui.theme.LocalItemKindColors
+import com.buylist.app.ui.util.computeRecurrenceProgress
+import com.buylist.app.ui.util.formatDatePtBr
+import com.buylist.app.ui.util.formatPrice
+import com.buylist.app.ui.util.formatRemainingCyclePtBr
 
 @Composable
 fun RecurringStockScreen(
+    selectedSubTab: StockSubTab,
     boughtRecurringItems: List<BuyItem>,
     boughtHistoryItems: List<BuyItem>,
+    listState: LazyListState,
+    onSelectSubTab: (StockSubTab) -> Unit,
     onMarkDepleted: (BuyItem) -> Unit,
     onRestoreToQueue: (BuyItem) -> Unit,
     onEditItem: (BuyItem) -> Unit,
     onDeleteItem: (BuyItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 8.dp,
+            bottom = 124.dp + navBarBottom,
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Section 1: Recorrentes em Estoque
-        item(key = "section_recurring_header") {
-            SectionHeader(
-                title = "Recorrentes em Estoque",
-                subtitle = "Toque em Acabou para devolver ao topo da fila",
-                count = boughtRecurringItems.size,
-                icon = Icons.Rounded.Autorenew,
-            )
-        }
-
-        if (boughtRecurringItems.isEmpty()) {
-            item(key = "empty_recurring") {
-                EmptySectionCard(
-                    message = "Nenhum item recorrente em estoque no momento.",
-                    detail = "Quando você marcar um item Recorrente como comprado, ele aparecerá aqui para reposição rápida.",
+        item(key = "stock_editorial_header") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(top = 6.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Estoque & Histórico",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onBackground,
                 )
-            }
-        } else {
-            items(
-                items = boughtRecurringItems,
-                key = { "recurring_${it.id}" },
-            ) { item ->
-                RecurringStockCard(
-                    item = item,
-                    onMarkDepleted = { onMarkDepleted(item) },
-                    onEdit = { onEditItem(item) },
-                    onDelete = { onDeleteItem(item) },
+
+                StockSegmentedSwitcher(
+                    selectedSubTab = selectedSubTab,
+                    inStockCount = boughtRecurringItems.size,
+                    historyCount = boughtHistoryItems.size,
+                    onSelectSubTab = onSelectSubTab,
                 )
             }
         }
 
-        // Section 2: Histórico de Comprados
-        item(key = "section_history_header") {
-            SectionHeader(
-                title = "Histórico de Comprados",
-                subtitle = "Itens avulsos já adquiridos",
-                count = boughtHistoryItems.size,
-                icon = Icons.Rounded.History,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-        }
-
-        if (boughtHistoryItems.isEmpty()) {
-            item(key = "empty_history") {
-                EmptySectionCard(
-                    message = "Seu histórico de comprados está vazio.",
-                    detail = "Necessidades e supérfluos marcados como comprados ficam guardados aqui.",
-                )
+        when (selectedSubTab) {
+            StockSubTab.IN_STOCK -> {
+                if (boughtRecurringItems.isEmpty()) {
+                    item(key = "empty_in_stock") {
+                        EmptyStockCard(
+                            icon = BuyListIcons.RecurringCycle,
+                            title = "Nenhum recorrente em estoque",
+                            detail = "Quando você comprar um item recorrente, ele fica aqui com o ciclo de reposição para voltar ao topo com 1 toque.",
+                        )
+                    }
+                } else {
+                    items(
+                        items = boughtRecurringItems,
+                        key = { "recurring_${it.id}" },
+                    ) { item ->
+                        RecurringStockCard(
+                            item = item,
+                            onMarkDepleted = { onMarkDepleted(item) },
+                            onEdit = { onEditItem(item) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
             }
-        } else {
-            items(
-                items = boughtHistoryItems,
-                key = { "history_${it.id}" },
-            ) { item ->
-                BoughtHistoryCard(
-                    item = item,
-                    onRestoreToQueue = { onRestoreToQueue(item) },
-                    onDelete = { onDeleteItem(item) },
-                )
+
+            StockSubTab.HISTORY -> {
+                if (boughtHistoryItems.isEmpty()) {
+                    item(key = "empty_history") {
+                        EmptyStockCard(
+                            icon = BuyListIcons.History,
+                            title = "Histórico de compras vazio",
+                            detail = "Necessidades e supérfluos marcados como comprados ficam registrados aqui caso queira recomprar.",
+                        )
+                    }
+                } else {
+                    items(
+                        items = boughtHistoryItems,
+                        key = { "history_${it.id}" },
+                    ) { item ->
+                        BoughtHistoryCard(
+                            item = item,
+                            onRestoreToQueue = { onRestoreToQueue(item) },
+                            onDelete = { onDeleteItem(item) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SectionHeader(
-    title: String,
-    subtitle: String,
-    count: Int,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    modifier: Modifier = Modifier,
+private fun StockSegmentedSwitcher(
+    selectedSubTab: StockSubTab,
+    inStockCount: Int,
+    historyCount: Int,
+    onSelectSubTab: (StockSubTab) -> Unit,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(8.dp).size(20.dp),
-                )
-            }
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Text(
-                text = count.toString(),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            SegmentedPillOption(
+                label = "Em Estoque ($inStockCount)",
+                selected = selectedSubTab == StockSubTab.IN_STOCK,
+                onClick = { onSelectSubTab(StockSubTab.IN_STOCK) },
+                modifier = Modifier.weight(1f),
+            )
+            SegmentedPillOption(
+                label = "Histórico ($historyCount)",
+                selected = selectedSubTab == StockSubTab.HISTORY,
+                onClick = { onSelectSubTab(StockSubTab.HISTORY) },
+                modifier = Modifier.weight(1f),
             )
         }
+    }
+}
+
+@Composable
+private fun SegmentedPillOption(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val container by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            Color.Transparent
+        },
+        animationSpec = ExpressiveMotion.effectsSpring(),
+        label = "stockTabContainer",
+    )
+    val content by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = ExpressiveMotion.effectsSpring(),
+        label = "stockTabContent",
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(CircleShape)
+            .background(container)
+            .clickable(role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = content,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -181,22 +244,29 @@ private fun RecurringStockCard(
     item: BuyItem,
     onMarkDepleted: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val recurringColors = LocalItemKindColors.current.recurring
     val lastBoughtFormatted = formatDatePtBr(item.lastBoughtAt)
     val cycleLabel = formatRemainingCyclePtBr(
         mode = item.recurrenceMode,
         intervalDays = item.recurrenceIntervalDays,
         nextDueAt = item.nextDueAt,
     )
+    val progress = computeRecurrenceProgress(
+        mode = item.recurrenceMode,
+        intervalDays = item.recurrenceIntervalDays,
+        lastBoughtAt = item.lastBoughtAt,
+        nextDueAt = item.nextDueAt,
+    )
 
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-        ),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.5.dp),
+    Surface(
+        onClick = onEdit,
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shadowElevation = 1.5.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
     ) {
         Column(
             modifier = Modifier
@@ -212,7 +282,8 @@ private fun RecurringStockCard(
                 ProductThumbnail(
                     imageUrl = item.imageUrl,
                     contentDescription = item.title,
-                    size = 64.dp,
+                    size = 68.dp,
+                    cornerRadius = 18.dp,
                 )
 
                 Column(
@@ -222,6 +293,7 @@ private fun RecurringStockCard(
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -234,7 +306,7 @@ private fun RecurringStockCard(
                         Text(
                             text = formatPrice(item.priceCents, item.currency),
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.primary,
                         )
                         if (item.storeName.isNotBlank()) {
@@ -255,54 +327,95 @@ private fun RecurringStockCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+            }
 
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
+            // Expressive Cycle Progress Bar (INTERVAL_DAYS) or "Reposição manual" pill (ON_DEPLETION)
+            if (item.recurrenceMode == RecurrenceMode.INTERVAL_DAYS && progress != null) {
+                val animatedProgress by animateFloatAsState(
+                    targetValue = progress.coerceIn(0.04f, 1f),
+                    animationSpec = ExpressiveMotion.gentleSpatialSpring(),
+                    label = "recurrenceProgress",
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = cycleLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = recurringColors.onContainer,
+                        )
+                        Text(
+                            text = "${(progress * 100).toInt()}%",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(CircleShape)
+                            .background(recurringColors.container),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(animatedProgress)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(recurringColors.accent),
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    shape = CircleShape,
+                    color = recurringColors.container,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = BuyListIcons.RecurringCycle,
+                            contentDescription = null,
+                            tint = recurringColors.onContainer,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "Reposição manual",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = recurringColors.onContainer,
                         )
                     }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // Full-pill primary CTA
+            Button(
+                onClick = onMarkDepleted,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = CircleShape,
             ) {
-                Button(
-                    onClick = onMarkDepleted,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Replay,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Acabou → Voltar p/ fila")
-                }
-
-                IconButton(onClick = onEdit) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = "Editar",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Excluir",
-                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
-                    )
-                }
+                Icon(
+                    imageVector = BuyListIcons.Replay,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Acabou • Voltar ao topo",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
     }
@@ -313,18 +426,19 @@ private fun BoughtHistoryCard(
     item: BuyItem,
     onRestoreToQueue: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val lastBoughtFormatted = formatDatePtBr(item.lastBoughtAt)
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -335,16 +449,18 @@ private fun BoughtHistoryCard(
                 ProductThumbnail(
                     imageUrl = item.imageUrl,
                     contentDescription = item.title,
-                    size = 52.dp,
+                    size = 54.dp,
+                    cornerRadius = 15.dp,
                 )
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -355,8 +471,8 @@ private fun BoughtHistoryCard(
                     ) {
                         Text(
                             text = formatPrice(item.priceCents, item.currency),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         if (lastBoughtFormatted != null) {
@@ -364,6 +480,8 @@ private fun BoughtHistoryCard(
                                 text = "• Comprado em $lastBoughtFormatted",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -373,28 +491,50 @@ private fun BoughtHistoryCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
                     onClick = onRestoreToQueue,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Replay,
+                        imageVector = BuyListIcons.Replay,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Voltar p/ fila")
+                    Text(
+                        text = "Recomprar",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
 
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Excluir",
-                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
-                    )
+                Spacer(modifier = Modifier.weight(1f))
+
+                Surface(
+                    onClick = onDelete,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = BuyListIcons.Delete,
+                            contentDescription = "Excluir",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Excluir",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
                 }
             }
         }
@@ -402,30 +542,43 @@ private fun BoughtHistoryCard(
 }
 
 @Composable
-private fun EmptySectionCard(
-    message: String,
+private fun EmptyStockCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
     detail: String,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
+                modifier = Modifier.size(44.dp),
+            )
             Text(
-                text = message,
-                style = MaterialTheme.typography.titleSmall,
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
             )
             Text(
                 text = detail,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
         }
     }

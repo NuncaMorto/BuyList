@@ -1,38 +1,55 @@
-package com.buylist.app.ui.theme
+package com.buylist.app.ui.util
 
 import com.buylist.app.model.ItemKind
 import com.buylist.app.model.RecurrenceMode
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.text.DecimalFormat
-import java.text.DecimalFormatSymbols
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
 
-private val PtBrLocale = Locale("pt", "BR")
+private val PtBrLocale: Locale = Locale.forLanguageTag("pt-BR")
+private val DateFormatterPtBr: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy", PtBrLocale)
+private const val DAY_MS = 86_400_000L
 
+/**
+ * Allocation-light integer currency formatting (avoids creating DecimalFormat/DecimalFormatSymbols per recomposition).
+ */
 fun formatPrice(priceCents: Long?, currency: String = "BRL"): String {
     if (priceCents == null) return "Sem preço"
 
-    val symbols = DecimalFormatSymbols(PtBrLocale).apply {
-        groupingSeparator = '.'
-        decimalSeparator = ','
-    }
-    val formatter = DecimalFormat("#,##0.00", symbols)
-    val amount = BigDecimal.valueOf(abs(priceCents), 2)
-    val formattedNumber = formatter.format(amount)
-    val sign = if (priceCents < 0) "-" else ""
+    val negative = priceCents < 0L
+    val absCents = abs(priceCents)
+    val integerPart = absCents / 100L
+    val centsPart = absCents % 100L
 
-    val prefix = when (currency.uppercase(Locale.ROOT)) {
-        "BRL" -> "R$"
+    val prefix = when (currency.trim().uppercase(Locale.ROOT)) {
+        "", "BRL" -> "R$"
         "USD" -> "US$"
         "EUR" -> "€"
-        else -> currency.uppercase(Locale.ROOT)
+        else -> currency.trim().uppercase(Locale.ROOT)
     }
-    return "$sign$prefix $formattedNumber"
+
+    val intStr = integerPart.toString()
+    val sb = StringBuilder(prefix.length + intStr.length + 8)
+    if (negative) sb.append('-')
+    sb.append(prefix).append(' ')
+
+    val len = intStr.length
+    for (i in 0 until len) {
+        sb.append(intStr[i])
+        val remaining = len - i - 1
+        if (remaining > 0 && remaining % 3 == 0) {
+            sb.append('.')
+        }
+    }
+    sb.append(',')
+    if (centsPart < 10L) sb.append('0')
+    sb.append(centsPart)
+    return sb.toString()
 }
 
 /**
@@ -64,10 +81,8 @@ fun parsePriceInputToCents(rawInput: String): Long? {
     val normalized = when {
         lastComma >= 0 && lastDot >= 0 -> {
             if (lastComma > lastDot) {
-                // Brazilian format: 1.299,90
                 cleaned.replace(".", "").replace(",", ".")
             } else {
-                // US format: 1,299.90
                 cleaned.replace(",", "")
             }
         }
@@ -77,7 +92,6 @@ fun parsePriceInputToCents(rawInput: String): Long? {
             if (commaCount == 1 && digitsAfter in 1..2) {
                 cleaned.replace(",", ".")
             } else if (digitsAfter == 3 && cleaned.substring(0, lastComma).isNotEmpty()) {
-                // e.g. "1,299"
                 cleaned.replace(",", "")
             } else {
                 cleaned.replace(",", ".")
@@ -89,7 +103,6 @@ fun parsePriceInputToCents(rawInput: String): Long? {
             if (dotCount == 1 && digitsAfter in 1..2) {
                 cleaned
             } else if (digitsAfter == 3 && cleaned.substring(0, lastDot).isNotEmpty()) {
-                // Brazilian thousands separator without decimals: "1.299"
                 cleaned.replace(".", "")
             } else {
                 cleaned
@@ -108,19 +121,23 @@ fun parsePriceInputToCents(rawInput: String): Long? {
 
 fun formatPriceInputFromCents(priceCents: Long?): String {
     if (priceCents == null) return ""
-    val symbols = DecimalFormatSymbols(PtBrLocale).apply {
-        decimalSeparator = ','
-    }
-    val formatter = DecimalFormat("0.00", symbols).apply {
-        isGroupingUsed = false
-    }
-    return formatter.format(BigDecimal.valueOf(priceCents, 2))
+    val negative = priceCents < 0L
+    val absCents = abs(priceCents)
+    val integerPart = absCents / 100L
+    val centsPart = absCents % 100L
+    val sb = StringBuilder(16)
+    if (negative) sb.append('-')
+    sb.append(integerPart).append(',')
+    if (centsPart < 10L) sb.append('0')
+    sb.append(centsPart)
+    return sb.toString()
 }
 
 fun formatDatePtBr(epochMs: Long?): String? {
     if (epochMs == null) return null
-    val formatter = SimpleDateFormat("dd/MM/yyyy", PtBrLocale)
-    return formatter.format(Date(epochMs))
+    return Instant.ofEpochMilli(epochMs)
+        .atZone(ZoneId.systemDefault())
+        .format(DateFormatterPtBr)
 }
 
 fun formatRemainingCyclePtBr(
@@ -135,11 +152,10 @@ fun formatRemainingCyclePtBr(
     if (mode == RecurrenceMode.INTERVAL_DAYS) {
         if (nextDueAt != null) {
             val diffMs = nextDueAt - nowEpochMs
-            val dayMs = 86_400_000.0
             return when {
                 diffMs <= 0L -> "Reposição prevista para hoje"
                 else -> {
-                    val days = ceil(diffMs / dayMs).toInt().coerceAtLeast(1)
+                    val days = ceil(diffMs / DAY_MS.toDouble()).toInt().coerceAtLeast(1)
                     if (days == 1) "Próxima reposição em 1 dia"
                     else "Próxima reposição em $days dias"
                 }
@@ -150,6 +166,43 @@ fun formatRemainingCyclePtBr(
         }
     }
     return "Sob demanda"
+}
+
+/**
+ * Returns elapsed fraction in `0f..1f` for `INTERVAL_DAYS` items, or `null` for non-interval items
+ * or when there is not enough timestamp data.
+ */
+fun computeRecurrenceProgress(
+    mode: RecurrenceMode,
+    intervalDays: Int?,
+    lastBoughtAt: Long?,
+    nextDueAt: Long?,
+    nowEpochMs: Long = System.currentTimeMillis(),
+): Float? {
+    if (mode != RecurrenceMode.INTERVAL_DAYS) return null
+
+    val startMs: Long
+    val endMs: Long
+    when {
+        lastBoughtAt != null && nextDueAt != null && nextDueAt > lastBoughtAt -> {
+            startMs = lastBoughtAt
+            endMs = nextDueAt
+        }
+        lastBoughtAt != null && intervalDays != null && intervalDays > 0 -> {
+            startMs = lastBoughtAt
+            endMs = lastBoughtAt + intervalDays * DAY_MS
+        }
+        nextDueAt != null && intervalDays != null && intervalDays > 0 -> {
+            endMs = nextDueAt
+            startMs = nextDueAt - intervalDays * DAY_MS
+        }
+        else -> return null
+    }
+
+    val totalSpan = (endMs - startMs).toDouble()
+    if (totalSpan <= 0.0) return 1f
+    val elapsed = (nowEpochMs - startMs).toDouble()
+    return (elapsed / totalSpan).toFloat().coerceIn(0f, 1f)
 }
 
 fun formatRecurrenceBadge(mode: RecurrenceMode, intervalDays: Int?): String? = when (mode) {

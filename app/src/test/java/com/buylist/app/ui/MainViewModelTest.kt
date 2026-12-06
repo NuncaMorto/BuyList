@@ -9,15 +9,21 @@ import com.buylist.app.model.ItemKind
 import com.buylist.app.model.ItemStatus
 import com.buylist.app.model.LinkPreviewResult
 import com.buylist.app.model.RecurrenceMode
-import com.buylist.app.ui.theme.formatPrice
-import com.buylist.app.ui.theme.parsePriceInputToCents
+import com.buylist.app.ui.state.StockSubTab
+import com.buylist.app.ui.state.UiEffect
+import com.buylist.app.ui.util.computeRecurrenceProgress
+import com.buylist.app.ui.util.formatPrice
+import com.buylist.app.ui.util.parsePriceInputToCents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -53,6 +59,7 @@ class MainViewModelTest {
             ),
         )
         val viewModel = MainViewModel(repo, SharedLinkHolder())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
         advanceUntilIdle()
 
         // Unfiltered
@@ -84,6 +91,49 @@ class MainViewModelTest {
     }
 
     @Test
+    fun multiCurrencyFinancialSummarySeparatesBrlAndForeignAndComputesKindBreakdown() = runTest {
+        val repo = FakeBuyListRepository(
+            initialItems = listOf(
+                sampleItem(id = 1L, title = "Café", priceCents = 3500L, currency = "BRL", kind = ItemKind.RECURRING, rank = 0),
+                sampleItem(id = 2L, title = "Teclado", priceCents = 25000L, currency = "BRL", kind = ItemKind.NEED, rank = 1),
+                sampleItem(id = 3L, title = "Keycaps", priceCents = 4999L, currency = "USD", kind = ItemKind.WANT, rank = 2),
+                sampleItem(id = 4L, title = "Cabo", priceCents = 1500L, currency = "USD", kind = ItemKind.NEED, rank = 3),
+                sampleItem(id = 5L, title = "Livro", priceCents = 2000L, currency = "EUR", kind = ItemKind.WANT, rank = 4),
+                sampleItem(id = 6L, title = "Sem preço", priceCents = null, currency = "BRL", kind = ItemKind.WANT, rank = 5),
+            ),
+        )
+        val viewModel = MainViewModel(repo, SharedLinkHolder())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+        advanceUntilIdle()
+
+        val summary = viewModel.uiState.value.financialSummary
+        assertEquals(28500L, summary.primaryBrlCents)
+        assertEquals(5, summary.pricedItemCount)
+        assertEquals(6, summary.totalVisibleCount)
+
+        assertEquals(2, summary.foreignTotals.size)
+        val eurTotal = summary.foreignTotals.first { it.currency == "EUR" }
+        assertEquals(2000L, eurTotal.totalCents)
+        assertEquals(1, eurTotal.itemCount)
+
+        val usdTotal = summary.foreignTotals.first { it.currency == "USD" }
+        assertEquals(6499L, usdTotal.totalCents)
+        assertEquals(2, usdTotal.itemCount)
+
+        val recurringBreakdown = summary.kindBreakdowns.first { it.kind == ItemKind.RECURRING }
+        assertEquals(1, recurringBreakdown.count)
+        assertEquals(3500L, recurringBreakdown.brlCents)
+
+        val needBreakdown = summary.kindBreakdowns.first { it.kind == ItemKind.NEED }
+        assertEquals(2, needBreakdown.count)
+        assertEquals(25000L, needBreakdown.brlCents)
+
+        val wantBreakdown = summary.kindBreakdowns.first { it.kind == ItemKind.WANT }
+        assertEquals(3, wantBreakdown.count)
+        assertEquals(0L, wantBreakdown.brlCents)
+    }
+
+    @Test
     fun dragAndDropReorderPersistsUpdatedIdOrder() = runTest {
         val repo = FakeBuyListRepository(
             initialItems = listOf(
@@ -93,6 +143,7 @@ class MainViewModelTest {
             ),
         )
         val viewModel = MainViewModel(repo, SharedLinkHolder())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
         advanceUntilIdle()
 
         // Optimistic move: move index 2 (Item C) to index 0
@@ -118,6 +169,7 @@ class MainViewModelTest {
             ),
         )
         val viewModel = MainViewModel(repo, SharedLinkHolder())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
         advanceUntilIdle()
 
         viewModel.selectKindFilter(ItemKind.NEED)
@@ -152,6 +204,9 @@ class MainViewModelTest {
         }
         val sharedLinkHolder = SharedLinkHolder()
         val viewModel = MainViewModel(repo, sharedLinkHolder)
+        val effects = mutableListOf<UiEffect>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.effects.collect { effects.add(it) } }
         advanceUntilIdle()
 
         sharedLinkHolder.submit("Olha esse produto https://www.amazon.com.br/dp/B09XYZ")
@@ -179,10 +234,70 @@ class MainViewModelTest {
         assertEquals("Kindle Paperwhite 16GB", saved.title)
         assertEquals("Amazon", saved.storeName)
         assertEquals(79990L, saved.priceCents)
+        assertTrue(effects.any { it is UiEffect.ShowSnackbar && it.message.contains("salvo") })
     }
 
     @Test
-    fun recurringItemsBoughtAndMarkedDepletedReturnToTopOfQueue() = runTest {
+    fun repastingSecondUrlOverwritesPreviousPreviewFields() = runTest {
+        val repo = FakeBuyListRepository().apply {
+            previewResultProvider = { raw ->
+                if (raw.contains("first-store")) {
+                    Result.success(
+                        LinkPreviewResult(
+                            normalizedUrl = "https://first-store.com/item-1",
+                            storeName = "First Store",
+                            title = "Produto Um",
+                            imageUrl = "https://img.example.com/1.jpg",
+                            priceCents = 10000L,
+                            currency = "BRL",
+                            isPartial = false,
+                        ),
+                    )
+                } else {
+                    Result.success(
+                        LinkPreviewResult(
+                            normalizedUrl = "https://second-store.com/item-2",
+                            storeName = "Second Store",
+                            title = "Produto Dois",
+                            imageUrl = "https://img.example.com/2.jpg",
+                            priceCents = 4999L,
+                            currency = "USD",
+                            isPartial = false,
+                        ),
+                    )
+                }
+            }
+        }
+        val viewModel = MainViewModel(repo, SharedLinkHolder())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+        advanceUntilIdle()
+
+        viewModel.openAddSheet()
+        viewModel.onSheetUrlChanged("https://first-store.com/item-1")
+        advanceTimeBy(500L)
+        advanceUntilIdle()
+
+        val firstSheet = viewModel.uiState.value.sheetState!!
+        assertEquals("Produto Um", firstSheet.title)
+        assertEquals("First Store", firstSheet.storeName)
+        assertEquals("100,00", firstSheet.priceInput)
+        assertEquals("BRL", firstSheet.currency)
+
+        // Paste a second URL -> should overwrite all fields provided by the new preview
+        viewModel.onSheetUrlChanged("https://second-store.com/item-2")
+        advanceTimeBy(500L)
+        advanceUntilIdle()
+
+        val secondSheet = viewModel.uiState.value.sheetState!!
+        assertEquals("Produto Dois", secondSheet.title)
+        assertEquals("Second Store", secondSheet.storeName)
+        assertEquals("https://img.example.com/2.jpg", secondSheet.imageUrl)
+        assertEquals("49,99", secondSheet.priceInput)
+        assertEquals("USD", secondSheet.currency)
+    }
+
+    @Test
+    fun recurringItemsBoughtAndMarkedDepletedEmitEffectsAndReturnToTopOfQueue() = runTest {
         val repo = FakeBuyListRepository(
             initialItems = listOf(
                 sampleItem(
@@ -212,22 +327,44 @@ class MainViewModelTest {
             ),
         )
         val viewModel = MainViewModel(repo, SharedLinkHolder())
+        val effects = mutableListOf<UiEffect>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.effects.collect { effects.add(it) } }
         advanceUntilIdle()
 
         val soap = viewModel.uiState.value.visibleQueueItems.first { it.id == 1L }
         val filter = viewModel.uiState.value.visibleQueueItems.first { it.id == 2L }
+        val cable = viewModel.uiState.value.visibleQueueItems.first { it.id == 3L }
 
         // Mark both recurring items as bought
         viewModel.markItemBought(soap)
         advanceUntilIdle()
-        assertTrue(viewModel.uiState.value.snackbarMessage!!.contains("Acabou"))
+        val soapEffect = effects.last() as UiEffect.ShowSnackbar
+        assertTrue(soapEffect.message.contains("Acabou"))
 
         viewModel.markItemBought(filter)
         advanceUntilIdle()
-        assertTrue(viewModel.uiState.value.snackbarMessage!!.contains("60 dias"))
+        val filterEffect = effects.last() as UiEffect.ShowSnackbar
+        assertTrue(filterEffect.message.contains("60 dias"))
+
+        // Mark non-recurring item as bought -> emits undoable snackbar effect
+        viewModel.markItemBought(cable)
+        advanceUntilIdle()
+        val cableEffect = effects.last() as UiEffect.ShowSnackbar
+        assertEquals("Desfazer", cableEffect.actionLabel)
+        assertEquals(3L, cableEffect.undoRestoreItemId)
+
+        // Undo restore brings cable back
+        viewModel.restoreBoughtItemById(3L)
+        advanceUntilIdle()
 
         assertEquals(listOf(3L), viewModel.uiState.value.visibleQueueItems.map { it.id })
         assertEquals(setOf(1L, 2L), viewModel.uiState.value.boughtRecurringItems.map { it.id }.toSet())
+
+        // Stock subtab switching
+        viewModel.selectStockSubTab(StockSubTab.HISTORY)
+        advanceUntilIdle()
+        assertEquals(StockSubTab.HISTORY, viewModel.uiState.value.stockSubTab)
 
         // Tap "Acabou" on ON_DEPLETION item -> returns to top of queue
         val stockedSoap = viewModel.uiState.value.boughtRecurringItems.first { it.id == 1L }
@@ -262,11 +399,61 @@ class MainViewModelTest {
         assertNull(parsePriceInputToCents("abc"))
     }
 
+    @Test
+    fun computeRecurrenceProgressReturnsClampedFractionForIntervalItemsOnly() {
+        val dayMs = 86_400_000L
+        val boughtAt = 1_700_000_000_000L
+        val dueAt = boughtAt + 30L * dayMs
+
+        // Mid-cycle (15 of 30 days elapsed)
+        val mid = computeRecurrenceProgress(
+            mode = RecurrenceMode.INTERVAL_DAYS,
+            intervalDays = 30,
+            lastBoughtAt = boughtAt,
+            nextDueAt = dueAt,
+            nowEpochMs = boughtAt + 15L * dayMs,
+        )
+        assertNotNull(mid)
+        assertEquals(0.5f, mid!!, 0.001f)
+
+        // Overdue -> clamped to 1.0f
+        val overdue = computeRecurrenceProgress(
+            mode = RecurrenceMode.INTERVAL_DAYS,
+            intervalDays = 30,
+            lastBoughtAt = boughtAt,
+            nextDueAt = dueAt,
+            nowEpochMs = dueAt + 5L * dayMs,
+        )
+        assertEquals(1.0f, overdue!!, 0.001f)
+
+        // Before start -> clamped to 0.0f
+        val beforeStart = computeRecurrenceProgress(
+            mode = RecurrenceMode.INTERVAL_DAYS,
+            intervalDays = 30,
+            lastBoughtAt = boughtAt,
+            nextDueAt = dueAt,
+            nowEpochMs = boughtAt - dayMs,
+        )
+        assertEquals(0.0f, beforeStart!!, 0.001f)
+
+        // ON_DEPLETION returns null
+        assertNull(
+            computeRecurrenceProgress(
+                mode = RecurrenceMode.ON_DEPLETION,
+                intervalDays = null,
+                lastBoughtAt = boughtAt,
+                nextDueAt = null,
+                nowEpochMs = boughtAt + 5L * dayMs,
+            ),
+        )
+    }
+
     private fun sampleItem(
         id: Long,
         title: String,
         priceCents: Long?,
         kind: ItemKind,
+        currency: String = "BRL",
         categoryId: Long? = null,
         rank: Int,
         recurrenceMode: RecurrenceMode = RecurrenceMode.NONE,
@@ -278,7 +465,7 @@ class MainViewModelTest {
         storeName = "Loja Teste",
         imageUrl = null,
         priceCents = priceCents,
-        currency = "BRL",
+        currency = currency,
         kind = kind,
         categoryId = categoryId,
         priorityRank = rank,
