@@ -82,7 +82,9 @@ fn detects_all_12_priority_stores_and_generic_fallback() {
         ),
         ("https://meli.la/2abc", "Mercado Livre", "mercado_livre"),
         ("https://shopee.com.br/produto-i.1.2", "Shopee", "shopee"),
-        ("https://s.shopee.com.br/abc", "Shopee", "shopee"),
+        ("https://s.shopee.com.br/LpMsGlBpD", "Shopee", "shopee"),
+        ("https://br.shp.ee/abc1234", "Shopee", "shopee"),
+        ("https://shp.ee/xyz987", "Shopee", "shopee"),
         (
             "https://www.aliexpress.com/item/123.html",
             "AliExpress",
@@ -93,7 +95,7 @@ fn detects_all_12_priority_stores_and_generic_fallback() {
             "AliExpress",
             "aliexpress",
         ),
-        ("https://a.aliexpress.com/_m123", "AliExpress", "aliexpress"),
+        ("https://a.aliexpress.com/_mLfD8nh", "AliExpress", "aliexpress"),
         (
             "https://s.click.aliexpress.com/e/_abc",
             "AliExpress",

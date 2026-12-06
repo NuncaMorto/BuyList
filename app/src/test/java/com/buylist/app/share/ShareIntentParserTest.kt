@@ -107,4 +107,34 @@ class ShareIntentParserTest {
         )
         assertEquals("https://www.amazon.com.br/dp/B09FALLBACK", extracted)
     }
+
+    @Test
+    fun extractsTitleHintFromRealAliExpressShareText() {
+        val raw = "Acabei de encontrar isso no AliExpress:  Xcartoys 1:64 Lamborghini Centenario, modelo de carro em metal fundido, supercarro em fibra de carbono, peça de coleção, ornamento para exibição, presente https://a.aliexpress.com/_mLfD8nh"
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, raw)
+        }
+
+        assertEquals(raw, ShareIntentParser.extractSharedRawText(intent))
+
+        val hints = ShareIntentParser.extractSharedHints(raw) { null }
+        assertEquals("https://a.aliexpress.com/_mLfD8nh", hints.url)
+        assertEquals(
+            "Xcartoys 1:64 Lamborghini Centenario, modelo de carro em metal fundido, supercarro em fibra de carbono, peça de coleção, ornamento para exibição, presente",
+            hints.titleHint,
+        )
+        assertNull(hints.priceCentsHint)
+    }
+
+    @Test
+    fun extractsTitleAndPriceHintsFromShopeeShareText() {
+        val raw = "Olha o que eu encontrei na Shopee! Cabo USB-C Baseus 100W por R$ 49,90! https://s.shopee.com.br/LpMsGlBpD"
+        val hints = ShareIntentParser.extractSharedHints(raw) { null }
+
+        assertEquals("https://s.shopee.com.br/LpMsGlBpD", hints.url)
+        assertEquals("Cabo USB-C Baseus 100W", hints.titleHint)
+        assertEquals(4990L, hints.priceCentsHint)
+        assertEquals("BRL", hints.currencyHint)
+    }
 }

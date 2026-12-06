@@ -135,4 +135,58 @@ class UniFfiCoreBridgeTest {
         assertEquals(ItemStatus.ACTIVE, depleted.nextStatus)
         assertNull(depleted.nextDueAtMs)
     }
+
+    @Test
+    fun parseProductHtmlAndMergeWebViewFallbackWithShareHintsWorkTogether() = runTest {
+        val shellPreview = bridge.parseProductHtml(
+            url = "https://s.shopee.com.br/LpMsGlBpD",
+            html = """
+                <html>
+                  <head>
+                    <title>Shopee Brasil | Ofertas incríveis. Melhore suas compras</title>
+                    <meta property="og:image" content="https://deo.shopeemobile.com/shopee/shopee-pcmall-live-sg/assets/logo.png" />
+                  </head>
+                  <body></body>
+                </html>
+            """.trimIndent(),
+        ).getOrThrow()
+
+        assertNull(shellPreview.title)
+        assertNull(shellPreview.imageUrl)
+        assertTrue(needsWebViewFallback(shellPreview))
+
+        val renderedPreview = bridge.parseProductHtml(
+            url = "https://shopee.com.br/Fone-Bluetooth-QCY-T13-i.100.200",
+            html = """
+                <html>
+                  <head></head>
+                  <body>
+                    <h1 data-testid="pdp-product-title">Fone Bluetooth QCY T13 ANC</h1>
+                    <div class="IZPeQz">R$ 139,90</div>
+                    <img src="https://down-br.img.susercontent.com/file/br-11134207-qcy-t13.jpg" />
+                  </body>
+                </html>
+            """.trimIndent(),
+        ).getOrThrow()
+
+        val merged = mergePreviews(primary = shellPreview, secondary = renderedPreview)
+        assertEquals("https://shopee.com.br/Fone-Bluetooth-QCY-T13-i.100.200", merged.normalizedUrl)
+        assertEquals("Shopee", merged.storeName)
+        assertEquals("Fone Bluetooth QCY T13 ANC", merged.title)
+        assertEquals("https://down-br.img.susercontent.com/file/br-11134207-qcy-t13.jpg", merged.imageUrl)
+        assertEquals(13990L, merged.priceCents)
+        assertFalse(merged.isPartial)
+
+        val aliFallback = bridge.parseProductHtml(
+            url = "https://a.aliexpress.com/_mLfD8nh",
+            html = "<html><head><title>AliExpress</title></head><body></body></html>",
+        ).getOrThrow()
+        val hints = com.buylist.app.share.ShareIntentParser.extractSharedHints(
+            "Acabei de encontrar isso no AliExpress:  Xcartoys 1:64 Lamborghini Centenario https://a.aliexpress.com/_mLfD8nh",
+        ) { bridge.extractUrlFromSharedText(it) }
+        val enriched = applySharedTextHints(aliFallback, hints)
+        assertEquals("Xcartoys 1:64 Lamborghini Centenario", enriched.title)
+        assertEquals("AliExpress", enriched.storeName)
+        assertEquals("share_text_hint", enriched.extractionSource)
+    }
 }

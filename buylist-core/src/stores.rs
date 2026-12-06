@@ -47,14 +47,20 @@ pub fn detect_store(raw_url: &str) -> StoreInfo {
         };
     }
 
-    if host_matches(&host, "shopee.com.br") {
+    if host_matches(&host, "shopee.com.br")
+        || host_matches(&host, "shopee.com")
+        || host_matches(&host, "shp.ee")
+    {
         return StoreInfo {
             name: "Shopee".to_string(),
             key: "shopee".to_string(),
         };
     }
 
-    if host_matches(&host, "aliexpress.com") || host_matches(&host, "aliexpress.us") {
+    if host_matches(&host, "aliexpress.com")
+        || host_matches(&host, "aliexpress.us")
+        || host_matches(&host, "aliexpress.ru")
+    {
         return StoreInfo {
             name: "AliExpress".to_string(),
             key: "aliexpress".to_string(),

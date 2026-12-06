@@ -328,6 +328,9 @@ private class FakeCoreBridge : CoreBridge {
         )
     }
 
+    override suspend fun parseProductHtml(url: String, html: String): Result<LinkPreviewResult> =
+        fetchProductPreview(url)
+
     override fun extractUrlFromSharedText(sharedText: String): String? =
         sharedText.split(Regex("\\s+")).firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
 

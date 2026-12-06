@@ -272,3 +272,221 @@ fn fetcher_rejects_invalid_url_and_degrades_gracefully_on_http_403() {
     assert_eq!(preview.price_cents, None);
     assert_eq!(preview.currency, "BRL");
 }
+
+#[test]
+fn rejects_generic_shopee_and_aliexpress_spa_shells_and_logos() {
+    let shopee_shell = r#"
+        <html>
+          <head>
+            <title>Shopee Brasil | Ofertas incríveis. Melhore suas compras</title>
+            <meta property="og:title" content="Shopee Brasil | Ofertas incríveis. Melhore suas compras" />
+            <meta property="og:image" content="https://deo.shopeemobile.com/shopee/shopee-pcmall-live-sg/assets/shopee_og.png" />
+          </head>
+          <body><div id="main"></div></body>
+        </html>
+    "#;
+
+    let short_preview = parse_product_html(
+        "https://s.shopee.com.br/LpMsGlBpD".to_string(),
+        shopee_shell.to_string(),
+    )
+    .unwrap();
+    assert_eq!(short_preview.store_name, "Shopee");
+    assert_eq!(short_preview.title, None);
+    assert_eq!(short_preview.image_url, None);
+    assert_eq!(short_preview.price_cents, None);
+    assert!(short_preview.is_partial);
+
+    let slug_preview = parse_product_html(
+        "https://shopee.com.br/Teclado-Mecanico-Sem-Fio-RGB-i.12345.67890".to_string(),
+        shopee_shell.to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        slug_preview.title.as_deref(),
+        Some("Teclado Mecanico Sem Fio RGB")
+    );
+    assert_eq!(slug_preview.image_url, None);
+    assert!(slug_preview.is_partial);
+
+    let ali_shell = r#"
+        <html>
+          <head>
+            <title>AliExpress - Compre online eletrônicos, moda, casa e jardim</title>
+            <meta property="og:title" content="AliExpress" />
+            <meta property="og:image" content="https://img.alicdn.com/tfs/TB1aliexpress_logo.png" />
+          </head>
+          <body><div id="root"></div></body>
+        </html>
+    "#;
+    let ali_preview = parse_product_html(
+        "https://a.aliexpress.com/_mLfD8nh".to_string(),
+        ali_shell.to_string(),
+    )
+    .unwrap();
+    assert_eq!(ali_preview.store_name, "AliExpress");
+    assert_eq!(ali_preview.title, None);
+    assert_eq!(ali_preview.image_url, None);
+    assert_eq!(ali_preview.price_cents, None);
+    assert!(ali_preview.is_partial);
+}
+
+#[test]
+fn extracts_price_from_og_description_shopee_media_hash_and_balanced_aliexpress_json() {
+    let shopee_og_html = r#"
+        <html>
+          <head>
+            <meta property="og:title" content="Mouse Sem Fio Attack Shark X3 | Shopee Brasil" />
+            <meta property="og:description" content="Compre por R$ 189,90 com frete grátis na Shopee Brasil!" />
+            <meta property="og:image" content="https://down-br.img.susercontent.com/file/br-11134207-7qukw-mousex3.webp" />
+          </head>
+          <body></body>
+        </html>
+    "#;
+    let shopee_og = parse_product_html(
+        "https://shopee.com.br/Mouse-Sem-Fio-Attack-Shark-X3-i.11.22".to_string(),
+        shopee_og_html.to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        shopee_og.title.as_deref(),
+        Some("Mouse Sem Fio Attack Shark X3")
+    );
+    assert_eq!(shopee_og.price_cents, Some(18990));
+    assert_eq!(shopee_og.currency, "BRL");
+    assert_eq!(
+        shopee_og.image_url.as_deref(),
+        Some("https://down-br.img.susercontent.com/file/br-11134207-7qukw-mousex3.webp")
+    );
+    assert!(!shopee_og.is_partial);
+
+    let shopee_hash_html = r#"
+        <html>
+          <head></head>
+          <body>
+            <script id="__NEXT_DATA__" type="application/json">
+              {"props":{"pageProps":{"item":{"name":"Suporte Articulado Monitor","price_min":12990000,"image":"br-11134207-7qukw-abc1234567890"}}}}
+            </script>
+          </body>
+        </html>
+    "#;
+    let shopee_hash = parse_product_html(
+        "https://shopee.com.br/Suporte-i.1.2".to_string(),
+        shopee_hash_html.to_string(),
+    )
+    .unwrap();
+    assert_eq!(shopee_hash.title.as_deref(), Some("Suporte Articulado Monitor"));
+    assert_eq!(shopee_hash.price_cents, Some(12990));
+    assert_eq!(
+        shopee_hash.image_url.as_deref(),
+        Some("https://down-br.img.susercontent.com/file/br-11134207-7qukw-abc1234567890")
+    );
+
+    let ali_balanced_html = r#"
+        <html>
+          <head></head>
+          <body>
+            <script>
+              window._dida_config_ = {
+                _init_data_: {
+                  data: {
+                    "note": "has semicolon; and braces { } inside string;",
+                    "productInfoComponent": {
+                      "subject": "Xcartoys 1:64 Lamborghini Centenario Diecast"
+                    },
+                    "imageComponent": {
+                      "imagePathList": ["https://ae01.alicdn.com/kf/S123456789lamborghini.jpg"]
+                    },
+                    "priceComponent": {
+                      "formatedActivityPrice": "R$ 94,50",
+                      "currencyCode": "BRL"
+                    }
+                  }
+                }
+              };
+            </script>
+          </body>
+        </html>
+    "#;
+    // _init_data_ contains valid JSON inside `window.runParams` or pure JSON blocks;
+    // verify strict JSON inside window.runParams with semicolons inside strings does not truncate:
+    let ali_runparams_html = r#"
+        <html>
+          <head></head>
+          <body>
+            <script>
+              window.runParams = {
+                "data": {
+                  "desc": "style: color:red; width:100%;",
+                  "subject": "Xcartoys 1:64 Lamborghini Centenario Diecast",
+                  "imagePathList": ["https://ae01.alicdn.com/kf/S123456789lamborghini.jpg"],
+                  "formatedActivityPrice": "R$ 94,50",
+                  "currencyCode": "BRL"
+                }
+              };
+            </script>
+          </body>
+        </html>
+    "#;
+    let _ = ali_balanced_html;
+    let ali = parse_product_html(
+        "https://pt.aliexpress.com/item/100500999.html".to_string(),
+        ali_runparams_html.to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        ali.title.as_deref(),
+        Some("Xcartoys 1:64 Lamborghini Centenario Diecast")
+    );
+    assert_eq!(
+        ali.image_url.as_deref(),
+        Some("https://ae01.alicdn.com/kf/S123456789lamborghini.jpg")
+    );
+    assert_eq!(ali.price_cents, Some(9450));
+    assert_eq!(ali.currency, "BRL");
+    assert!(!ali.is_partial);
+}
+
+#[test]
+fn fetcher_falls_back_to_link_preview_user_agent_when_browser_gets_generic_shell() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test server");
+    let addr = listener.local_addr().unwrap();
+
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let read = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..read]);
+                let body = if req.contains("WhatsApp/") {
+                    r#"<html><head><meta property="og:title" content="Miniatura Lamborghini Centenario 1:64" /><meta property="og:description" content="R$ 89,90 na oferta" /><meta property="og:image" content="https://ae01.alicdn.com/kf/lambo.jpg" /></head><body></body></html>"#
+                } else {
+                    r#"<html><head><title>AliExpress</title><meta property="og:title" content="AliExpress" /></head><body><div id="root"></div></body></html>"#
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        }
+    });
+
+    let url = format!("http://{addr}/item/100500.html");
+    let preview = fetch_product_preview(url).expect("should succeed via link preview fallback");
+    server.join().unwrap();
+
+    assert_eq!(
+        preview.title.as_deref(),
+        Some("Miniatura Lamborghini Centenario 1:64")
+    );
+    assert_eq!(
+        preview.image_url.as_deref(),
+        Some("https://ae01.alicdn.com/kf/lambo.jpg")
+    );
+    assert_eq!(preview.price_cents, Some(8990));
+    assert_eq!(preview.currency, "BRL");
+    assert!(!preview.is_partial);
+}

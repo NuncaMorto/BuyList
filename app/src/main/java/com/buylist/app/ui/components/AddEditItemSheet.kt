@@ -778,10 +778,16 @@ private fun RecurrenceModePill(
 }
 
 internal fun linkExtractionMicrocopy(rawUrl: String): String {
-    val normalized = rawUrl.trim().lowercase()
-    if (normalized.isEmpty()) return "Extraindo dados do link..."
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return "Extraindo dados do link..."
 
-    val host = normalized
+    val urlCandidate = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+        .find(trimmed)
+        ?.value
+        ?.lowercase()
+        ?: trimmed.lowercase()
+
+    val host = urlCandidate
         .removePrefix("https://")
         .removePrefix("http://")
         .substringBefore('/')
@@ -792,7 +798,7 @@ internal fun linkExtractionMicrocopy(rawUrl: String): String {
     return when {
         host.contains("amazon.") || host == "amzn.to" || host == "a.co" -> "Lendo link da Amazon..."
         host.contains("mercadolivre.") || host.contains("mercadolibre.") || host == "meli.la" -> "Lendo link do Mercado Livre..."
-        host.contains("shopee.") || host == "s.shopee.com.br" -> "Lendo link da Shopee..."
+        host.contains("shopee.") || host == "shp.ee" || host.endsWith(".shp.ee") -> "Lendo link da Shopee..."
         host.contains("magazineluiza.") || host.contains("magalu.") -> "Lendo link da Magalu..."
         host.contains("kabum.") -> "Lendo link da KaBuM!..."
         host.contains("aliexpress.") -> "Lendo link do AliExpress..."

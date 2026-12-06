@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.buylist.app.data.ffi.CoreBridge
 import com.buylist.app.data.ffi.UniFfiCoreBridge
+import com.buylist.app.data.ffi.WebViewProductExtractor
 import com.buylist.app.data.local.BuyListDatabase
 import com.buylist.app.data.repository.OfflineBuyListRepository
 import com.buylist.app.data.repository.TransactionRunner
@@ -24,16 +25,18 @@ object AppDataGraph {
             database ?: BuyListDatabase.create(context).also { database = it }
         }
 
-    fun provideCoreBridge(): CoreBridge =
+    fun provideCoreBridge(context: Context): CoreBridge =
         coreBridge ?: synchronized(this) {
-            coreBridge ?: UniFfiCoreBridge().also { coreBridge = it }
+            coreBridge ?: UniFfiCoreBridge(
+                fallbackHtmlFetcher = WebViewProductExtractor(context.applicationContext),
+            ).also { coreBridge = it }
         }
 
     fun createRepository(context: Context): BuyListRepository =
         repository ?: synchronized(this) {
             repository ?: run {
                 val db = provideDatabase(context)
-                val bridge = provideCoreBridge()
+                val bridge = provideCoreBridge(context)
                 OfflineBuyListRepository(
                     buyItemDao = db.buyItemDao(),
                     categoryDao = db.categoryDao(),

@@ -219,11 +219,72 @@ fn find_json_price_by_keys(val: &Value, keys: &[&str]) -> Option<i64> {
     }
 }
 
+fn extract_balanced_json_object(source: &str, marker: &str) -> Option<String> {
+    let mut search_from = 0usize;
+    while let Some(rel_idx) = source[search_from..].find(marker) {
+        let after_marker = search_from + rel_idx + marker.len();
+        let rest = &source[after_marker..];
+        let Some(brace_rel) = rest.find('{') else {
+            return None;
+        };
+        // Limit gap between marker and `{` so we don't jump into an unrelated script block.
+        if brace_rel > 80 {
+            search_from = after_marker;
+            continue;
+        }
+        let start = after_marker + brace_rel;
+        let bytes = source.as_bytes();
+        let mut depth = 0i32;
+        let mut in_string = false;
+        let mut escaped = false;
+        let mut idx = start;
+        while idx < bytes.len() {
+            let b = bytes[idx];
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == b'"' {
+                    in_string = false;
+                }
+            } else {
+                match b {
+                    b'"' => in_string = true,
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(source[start..=idx].to_string());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            idx += 1;
+        }
+        search_from = after_marker;
+    }
+    None
+}
+
+fn parse_embedded_json_markers(raw_html: &str, markers: &[&str]) -> Vec<Value> {
+    let mut values = Vec::new();
+    for marker in markers {
+        if let Some(json_str) = extract_balanced_json_object(raw_html, marker) {
+            if let Ok(val) = serde_json::from_str::<Value>(&json_str) {
+                values.push(val);
+            }
+        }
+    }
+    values
+}
+
 pub fn extract_store_adapter(store_key: &str, document: &Html, raw_html: &str) -> ExtractedFields {
     match store_key {
         "amazon_br" => extract_amazon_br(document),
         "mercado_livre" => extract_mercado_livre(document),
-        "shopee" => extract_shopee(document),
+        "shopee" => extract_shopee(document, raw_html),
         "aliexpress" => extract_aliexpress(document, raw_html),
         "drogaria_araujo" | "cea" | "renner" | "riachuelo" => {
             extract_vtex_retail(document, raw_html)
@@ -360,14 +421,39 @@ fn parse_shopee_price(val: &Value) -> Option<i64> {
     match val {
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
-                if i >= 100_000 && i % 1000 == 0 {
-                    return Some(i / 1000);
+                if i >= 100_000 {
+                    let cents = (i + 500) / 1000;
+                    if cents > 0 {
+                        return Some(cents);
+                    }
                 }
             }
             parse_json_price(val)
         }
         Value::String(s) => parse_price_to_cents(s),
         _ => None,
+    }
+}
+
+fn normalize_shopee_image(raw: String) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("//")
+        || trimmed.starts_with('/')
+    {
+        return trimmed.to_string();
+    }
+    // Shopee JSON payloads often return bare media hashes like "br-11134207-7qukw-..." or 32-char hex IDs.
+    let looks_like_media_hash = trimmed.len() >= 16
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+        && !trimmed.contains("logo");
+    if looks_like_media_hash {
+        format!("https://down-br.img.susercontent.com/file/{trimmed}")
+    } else {
+        trimmed.to_string()
     }
 }
 
@@ -393,97 +479,186 @@ fn find_shopee_price(val: &Value, keys: &[&str]) -> Option<i64> {
     }
 }
 
-fn extract_shopee(document: &Html) -> ExtractedFields {
+fn extract_shopee_from_json(val: &Value) -> ExtractedFields {
+    ExtractedFields {
+        title: find_json_string_by_keys(val, &["name", "title", "productName", "item_name"]),
+        price_cents: find_shopee_price(
+            val,
+            &[
+                "price_min",
+                "price",
+                "price_max",
+                "salePrice",
+                "currentPrice",
+            ],
+        ),
+        image_url: find_json_image_by_keys(val, &["image", "images", "imageUrl", "cover"])
+            .map(normalize_shopee_image),
+        currency: find_json_string_by_keys(val, &["currency"]).map(|c| c.to_ascii_uppercase()),
+    }
+}
+
+fn extract_shopee(document: &Html, raw_html: &str) -> ExtractedFields {
     let mut fields = ExtractedFields::default();
 
     if let Some(next_data) = extract_next_data(document) {
-        fields.title = find_json_string_by_keys(&next_data, &["name", "title", "productName"]);
-        fields.price_cents = find_shopee_price(
-            &next_data,
-            &["price_min", "price", "salePrice", "currentPrice"],
-        );
-        fields.image_url =
-            find_json_image_by_keys(&next_data, &["image", "images", "imageUrl", "cover"]);
-        fields.currency = find_json_string_by_keys(&next_data, &["currency"])
-            .map(|c| c.to_ascii_uppercase());
+        fields.merge(extract_shopee_from_json(&next_data));
+    }
+
+    for embedded in parse_embedded_json_markers(
+        raw_html,
+        &[
+            "window.__INITIAL_STATE__",
+            "window.__PRELOADED_STATE__",
+            "__INITIAL_STATE__ =",
+        ],
+    ) {
+        fields.merge(extract_shopee_from_json(&embedded));
     }
 
     if fields.title.is_none() {
-        fields.title = select_first_text(document, &[r#"[data-sqe="name"]"#, "h1"]);
+        fields.title = select_first_text(
+            document,
+            &[
+                r#"[data-testid="pdp-product-title"]"#,
+                r#"[data-sqe="name"]"#,
+                ".WBVL_7",
+                ".attM6y",
+                "h1",
+            ],
+        );
     }
     if fields.price_cents.is_none() {
-        let (p, c) = select_first_price(document, &[".pqTWkA", ".G27FPf", ".product-price"]);
+        let (p, c) = select_first_price(
+            document,
+            &[
+                r#"[data-testid="pdp-price"]"#,
+                ".IZPeQz",
+                ".pqTWkA",
+                ".G27FPf",
+                ".product-price",
+            ],
+        );
         fields.price_cents = p;
         if fields.currency.is_none() {
             fields.currency = c;
         }
     }
     if fields.image_url.is_none() {
-        fields.image_url = select_first_image(document, &[(".product-image img", "src")]);
+        fields.image_url = select_first_image(
+            document,
+            &[
+                (r#"img[src*="susercontent.com/file/"]"#, "src"),
+                (r#"img[src*="cf.shopee"]"#, "src"),
+                (".product-image img", "src"),
+            ],
+        )
+        .map(normalize_shopee_image);
     }
 
     fields
 }
 
-fn run_params_regex() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r#"window\.runParams\s*=\s*(\{[\s\S]*?\});"#).expect("valid runParams regex")
-    })
+fn extract_aliexpress_from_json(val: &Value) -> ExtractedFields {
+    let title = find_json_string_by_keys(val, &["subject", "productTitle", "origTitle", "title"]);
+    let image_url = find_json_image_by_keys(
+        val,
+        &["imagePathList", "summImagePathList", "imageUrl", "imgUrl", "image"],
+    );
+
+    let mut price_cents = None;
+    let mut currency = None;
+
+    if let Some(formatted) = find_json_string_by_keys(
+        val,
+        &[
+            "formatedActivityPrice",
+            "formatedPrice",
+            "formattedPrice",
+            "discountPrice",
+        ],
+    ) {
+        price_cents = parse_price_to_cents(&formatted);
+        currency = detect_currency_from_text(&formatted).map(str::to_string);
+    }
+
+    if price_cents.is_none() {
+        price_cents = find_json_price_by_keys(
+            val,
+            &[
+                "minActivityAmount",
+                "activityAmount",
+                "minAmount",
+                "skuAmount",
+                "salePrice",
+                "value",
+                "price",
+            ],
+        );
+    }
+
+    if currency.is_none() {
+        currency = find_json_string_by_keys(val, &["currencyCode", "currency"])
+            .map(|c| c.to_ascii_uppercase());
+    }
+
+    ExtractedFields {
+        title,
+        image_url,
+        price_cents,
+        currency,
+    }
 }
 
 fn extract_aliexpress(document: &Html, raw_html: &str) -> ExtractedFields {
     let mut fields = ExtractedFields::default();
 
-    if let Some(caps) = run_params_regex().captures(raw_html) {
-        if let Some(json_str) = caps.get(1).map(|m| m.as_str()) {
-            if let Ok(val) = serde_json::from_str::<Value>(json_str) {
-                fields.title = find_json_string_by_keys(&val, &["subject", "title", "productTitle"]);
-                fields.image_url =
-                    find_json_image_by_keys(&val, &["imagePathList", "imageUrl", "image"]);
-                if let Some(formatted) = find_json_string_by_keys(
-                    &val,
-                    &["formatedActivityPrice", "formatedPrice", "formattedPrice"],
-                ) {
-                    fields.price_cents = parse_price_to_cents(&formatted);
-                    fields.currency = detect_currency_from_text(&formatted).map(str::to_string);
-                }
-                if fields.price_cents.is_none() {
-                    fields.price_cents =
-                        find_json_price_by_keys(&val, &["minActivityAmount", "minAmount", "value", "price"]);
-                }
-                if fields.currency.is_none() {
-                    fields.currency = find_json_string_by_keys(&val, &["currencyCode", "currency"])
-                        .map(|c| c.to_ascii_uppercase());
-                }
-            }
-        }
+    for embedded in parse_embedded_json_markers(
+        raw_html,
+        &[
+            "window.runParams",
+            "_init_data_",
+            "window._dida_config_",
+            "window.__INIT_DATA__",
+        ],
+    ) {
+        fields.merge(extract_aliexpress_from_json(&embedded));
     }
 
     if let Some(next_data) = extract_next_data(document) {
-        let next_fields = ExtractedFields {
-            title: find_json_string_by_keys(&next_data, &["subject", "title", "name"]),
-            image_url: find_json_image_by_keys(&next_data, &["imagePathList", "imageUrl", "image"]),
-            price_cents: find_json_price_by_keys(
-                &next_data,
-                &["formatedActivityPrice", "salePrice", "price"],
-            ),
-            currency: find_json_string_by_keys(&next_data, &["currencyCode", "currency"])
-                .map(|c| c.to_ascii_uppercase()),
-        };
-        fields.merge(next_fields);
+        fields.merge(extract_aliexpress_from_json(&next_data));
     }
 
     if fields.title.is_none() {
         fields.title = select_first_text(
             document,
-            &[r#"h1[data-pl="product-title"]"#, ".product-title-text", "h1"],
+            &[
+                r#"h1[data-pl="product-title"]"#,
+                r#"[class*="title--wrap"] h1"#,
+                ".product-title-text",
+                "h1",
+            ],
+        );
+    }
+    if fields.image_url.is_none() {
+        fields.image_url = select_first_image(
+            document,
+            &[
+                (r#"img[src*="alicdn.com/kf/"]"#, "src"),
+                (r#"img[src*="aliexpress-media.com/kf/"]"#, "src"),
+                (r#"[class*="image-view"] img"#, "src"),
+            ],
         );
     }
     if fields.price_cents.is_none() {
         let (p, c) = select_first_price(
             document,
-            &[".product-price-value", ".price--currentPriceText--V8_y_b5"],
+            &[
+                r#"[class*="price--currentPriceText"]"#,
+                ".price--currentPriceText--V8_y_b5",
+                r#"[class*="es--wrap"]"#,
+                ".product-price-value",
+            ],
         );
         fields.price_cents = p;
         if fields.currency.is_none() {

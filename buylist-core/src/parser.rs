@@ -63,8 +63,139 @@ const ANTIBOT_TITLES: &[&str] = &[
     "robot check",
     "captcha",
     "verify you are human",
+    "verify",
+    "security check",
+    "slide to verify",
+    "page not found",
+    "página não encontrada",
+    "pagina nao encontrada",
+    "404",
+    "login",
+    "entrar",
+    "sign in",
+    "fazer login",
+    "amazon",
     "amazon.com.br",
+    "mercado livre",
+    "mercadolivre",
+    "shopee",
+    "shopee brasil",
+    "shopee br",
+    "aliexpress",
+    "aliexpress brasil",
+    "aliexpress.com",
+    "aliexpress - compras online",
 ];
+
+fn is_generic_or_blocked_title(cleaned: &str, store_key: &str) -> bool {
+    let lower = cleaned.to_ascii_lowercase();
+    if ANTIBOT_TITLES.contains(&lower.as_str()) {
+        return true;
+    }
+
+    if lower.contains("verify you are human")
+        || lower.contains("verifique que você é humano")
+        || lower.contains("verifique que voce e humano")
+        || lower.contains("faça login para continuar")
+        || lower.contains("faca login para continuar")
+        || lower.contains("sign in to continue")
+        || lower.contains("slide to complete")
+        || lower.contains("access to this page has been denied")
+    {
+        return true;
+    }
+
+    match store_key {
+        "shopee" => {
+            lower.starts_with("shopee brasil")
+                || lower.starts_with("shopee |")
+                || lower.starts_with("shopee -")
+                || lower.starts_with("compre online na shopee")
+                || lower.starts_with("faça login na shopee")
+                || lower.starts_with("faca login na shopee")
+                || lower.starts_with("login na shopee")
+                || lower.contains("ofertas incríveis. melhore suas compras")
+                || lower.contains("ofertas incriveis. melhore suas compras")
+                || lower.contains("frete grátis no app")
+                || lower.contains("melhores ofertas na shopee")
+        }
+        "aliexpress" => {
+            lower.starts_with("aliexpress")
+                || lower.contains("smarter shopping, better living")
+                || lower.contains("buy products online from china")
+                || lower.contains("online shopping for popular electronics")
+                || (lower.contains("aliexpress") && lower.contains("compras online"))
+        }
+        _ => false,
+    }
+}
+
+pub fn is_generic_store_image(image_url: &str, store_key: &str) -> bool {
+    let lower = image_url.to_ascii_lowercase();
+
+    let generic_patterns = [
+        "favicon",
+        "apple-touch-icon",
+        "/logo.",
+        "/logo_",
+        "/logo-",
+        "_logo.",
+        "-logo.",
+        "brand-logo",
+        "brand_logo",
+        "site-logo",
+        "site_logo",
+        "share-logo",
+        "share_logo",
+        "og-default",
+        "og_default",
+        "default-og",
+        "default_og",
+        "placeholder",
+        "/sprite",
+        "blank.gif",
+        "spacer.gif",
+        "1x1.",
+    ];
+    if generic_patterns.iter().any(|p| lower.contains(p)) {
+        return true;
+    }
+
+    match store_key {
+        "shopee" => {
+            // Shopee SPA shell serves institutional logos/banners from deo.shopeemobile.com or /assets/
+            // Real product photos live under .../file/... on susercontent.com or cf.shopee.*
+            let is_real_product_cdn = (lower.contains("susercontent.com/file/")
+                || lower.contains("cf.shopee") && lower.contains("/file/"))
+                && !lower.contains("logo");
+            if is_real_product_cdn {
+                return false;
+            }
+            lower.contains("deo.shopeemobile.com")
+                || lower.contains("shopee-pcmall-live")
+                || lower.contains("shopee_logo")
+                || lower.contains("shopee-logo")
+                || lower.contains("seo_logo")
+                || lower.contains("/assets/")
+        }
+        "aliexpress" => {
+            let is_real_product_cdn = (lower.contains("alicdn.com/kf/")
+                || lower.contains("aliexpress-media.com/kf/"))
+                && !lower.contains("logo");
+            if is_real_product_cdn {
+                return false;
+            }
+            lower.contains("alicdn.com/tfs/")
+                || lower.contains("alicdn.com/tps/")
+                || lower.contains("assets.alicdn.com")
+                || lower.contains("ae01.alicdn.com/images/")
+                || lower.contains("aliexpress-logo")
+                || lower.contains("aliexpress_logo")
+                || lower.contains("ae-header-logo")
+        }
+        _ => false,
+    }
+}
 
 fn numeric_entity_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -107,7 +238,7 @@ pub fn unescape_html_entities(input: &str) -> String {
     out
 }
 
-fn clean_title(raw: &str) -> Option<String> {
+fn clean_title(raw: &str, store_key: &str) -> Option<String> {
     let unescaped = unescape_html_entities(raw);
     let mut cleaned: String = unescaped.split_whitespace().collect::<Vec<_>>().join(" ");
     if cleaned.is_empty() {
@@ -135,15 +266,14 @@ fn clean_title(raw: &str) -> Option<String> {
         return None;
     }
 
-    let lower = cleaned.to_ascii_lowercase();
-    if ANTIBOT_TITLES.contains(&lower.as_str()) {
+    if is_generic_or_blocked_title(&cleaned, store_key) {
         return None;
     }
 
     Some(cleaned)
 }
 
-fn resolve_image_url(base_url: &Url, raw_img: &str) -> Option<String> {
+fn resolve_image_url(base_url: &Url, raw_img: &str, store_key: &str) -> Option<String> {
     let unescaped = unescape_html_entities(raw_img);
     let trimmed = unescaped.trim();
     if trimmed.is_empty() || trimmed.starts_with("data:") {
@@ -154,10 +284,14 @@ fn resolve_image_url(base_url: &Url, raw_img: &str) -> Option<String> {
     } else {
         base_url.join(trimmed).ok()?
     };
-    match resolved.scheme() {
-        "http" | "https" => Some(resolved.to_string()),
-        _ => None,
+    let resolved_str = match resolved.scheme() {
+        "http" | "https" => resolved.to_string(),
+        _ => return None,
+    };
+    if is_generic_store_image(&resolved_str, store_key) {
+        return None;
     }
+    Some(resolved_str)
 }
 
 fn is_product_type(type_val: &Value) -> bool {
@@ -340,6 +474,9 @@ fn extract_layer_open_graph(document: &Html) -> ExtractedFields {
     let mut og_image_secure: Option<String> = None;
     let mut og_image: Option<String> = None;
     let mut twitter_image: Option<String> = None;
+    let mut og_description: Option<String> = None;
+    let mut twitter_description: Option<String> = None;
+    let mut meta_description: Option<String> = None;
     let mut price_cents: Option<i64> = None;
     let mut currency: Option<String> = None;
 
@@ -373,6 +510,15 @@ fn extract_layer_open_graph(document: &Html) -> ExtractedFields {
             "twitter:image" | "twitter:image:src" if twitter_image.is_none() => {
                 twitter_image = Some(content.to_string())
             }
+            "og:description" if og_description.is_none() => {
+                og_description = Some(content.to_string())
+            }
+            "twitter:description" if twitter_description.is_none() => {
+                twitter_description = Some(content.to_string())
+            }
+            "description" if meta_description.is_none() => {
+                meta_description = Some(content.to_string())
+            }
             "product:price:amount" | "og:price:amount" if price_cents.is_none() => {
                 price_cents = parse_price_to_cents(content);
                 if currency.is_none() {
@@ -383,6 +529,25 @@ fn extract_layer_open_graph(document: &Html) -> ExtractedFields {
                 currency = Some(content.to_ascii_uppercase());
             }
             _ => {}
+        }
+    }
+
+    if price_cents.is_none() {
+        for desc in [og_description, twitter_description, meta_description]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(caps) = money_heuristic_regex().captures(&desc) {
+                let symbol = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+                let amount = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+                if let Some(cents) = parse_price_to_cents(amount) {
+                    price_cents = Some(cents);
+                    if currency.is_none() {
+                        currency = detect_currency_from_text(symbol).map(str::to_string);
+                    }
+                    break;
+                }
+            }
         }
     }
 
@@ -422,11 +587,61 @@ fn extract_layer_heuristic(document: &Html) -> ExtractedFields {
     }
 }
 
-fn sanitize_fields(mut fields: ExtractedFields, base_url: &Url) -> ExtractedFields {
-    fields.title = fields.title.and_then(|t| clean_title(&t));
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((hi << 4) | lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn shopee_slug_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)-i\.\d+\.\d+$").expect("valid shopee slug regex"))
+}
+
+pub fn extract_title_from_url_slug(url: &Url, store_key: &str) -> Option<String> {
+    if store_key != "shopee" {
+        return None;
+    }
+
+    let first_seg = url.path_segments()?.next()?.trim();
+    if first_seg.is_empty() || !shopee_slug_regex().is_match(first_seg) {
+        return None;
+    }
+
+    let without_id = shopee_slug_regex().replace(first_seg, "");
+    let decoded = percent_decode_utf8(&without_id);
+    let spaced = decoded.replace(['-', '_'], " ");
+    let candidate = clean_title(&spaced, store_key)?;
+    if candidate.split_whitespace().count() < 2 && candidate.len() < 8 {
+        return None;
+    }
+    Some(candidate)
+}
+
+fn sanitize_fields(
+    mut fields: ExtractedFields,
+    base_url: &Url,
+    store_key: &str,
+) -> ExtractedFields {
+    fields.title = fields.title.and_then(|t| clean_title(&t, store_key));
     fields.image_url = fields
         .image_url
-        .and_then(|img| resolve_image_url(base_url, &img));
+        .and_then(|img| resolve_image_url(base_url, &img, store_key));
     fields.currency = fields
         .currency
         .map(|c| c.trim().to_ascii_uppercase())
@@ -442,11 +657,12 @@ pub fn parse_product_html(raw_url: &str, html: &str) -> Result<ProductPreview, C
     let store = detect_store(&normalized_url);
 
     if html.trim().is_empty() {
+        let slug_title = extract_title_from_url_slug(&base_url, &store.key);
         return Ok(ProductPreview {
             normalized_url,
             store_name: store.name,
             store_key: store.key,
-            title: None,
+            title: slug_title,
             image_url: None,
             price_cents: None,
             currency: "BRL".to_string(),
@@ -457,10 +673,14 @@ pub fn parse_product_html(raw_url: &str, html: &str) -> Result<ProductPreview, C
 
     let document = Html::parse_document(html);
 
-    let layer_a = sanitize_fields(extract_layer_jsonld(&document), &base_url);
-    let layer_b = sanitize_fields(extract_layer_open_graph(&document), &base_url);
-    let layer_c = sanitize_fields(extract_store_adapter(&store.key, &document, html), &base_url);
-    let layer_d = sanitize_fields(extract_layer_heuristic(&document), &base_url);
+    let layer_a = sanitize_fields(extract_layer_jsonld(&document), &base_url, &store.key);
+    let layer_b = sanitize_fields(extract_layer_open_graph(&document), &base_url, &store.key);
+    let layer_c = sanitize_fields(
+        extract_store_adapter(&store.key, &document, html),
+        &base_url,
+        &store.key,
+    );
+    let layer_d = sanitize_fields(extract_layer_heuristic(&document), &base_url, &store.key);
 
     let layers: [(&str, ExtractedFields); 4] = [
         ("json_ld", layer_a),
@@ -481,6 +701,10 @@ pub fn parse_product_html(raw_url: &str, html: &str) -> Result<ProductPreview, C
             any_source = Some(source_name);
         }
         merged.merge(layer);
+    }
+
+    if merged.title.is_none() {
+        merged.title = extract_title_from_url_slug(&base_url, &store.key);
     }
 
     let extraction_source = primary_source.or(any_source).unwrap_or("url_only").to_string();

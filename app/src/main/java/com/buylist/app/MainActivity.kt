@@ -15,7 +15,7 @@ class MainActivity : ComponentActivity() {
 
         val app = application as BuyListApplication
         if (savedInstanceState == null) {
-            ShareIntentParser.extractSharedPayload(intent)?.let { payload ->
+            ShareIntentParser.extractSharedRawText(intent)?.let { payload ->
                 app.sharedLinkHolder.submit(payload)
             }
         }
@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val app = application as BuyListApplication
-        ShareIntentParser.extractSharedPayload(intent)?.let { payload ->
+        ShareIntentParser.extractSharedRawText(intent)?.let { payload ->
             app.sharedLinkHolder.submit(payload)
         }
     }

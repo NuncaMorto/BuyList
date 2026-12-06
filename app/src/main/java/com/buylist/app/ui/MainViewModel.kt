@@ -528,7 +528,11 @@ class MainViewModel(
                     } else {
                         current.storeName
                     }
-                    val nextImage = preview.imageUrl?.takeIf { it.isNotBlank() } ?: current.imageUrl
+                    val nextImage = if (forceOverwrite) {
+                        preview.imageUrl?.takeIf { it.isNotBlank() }
+                    } else {
+                        preview.imageUrl?.takeIf { it.isNotBlank() } ?: current.imageUrl
+                    }
                     val nextPrice = if (preview.priceCents != null && (forceOverwrite || current.priceInput.isBlank())) {
                         formatPriceInputFromCents(preview.priceCents)
                     } else {
@@ -648,10 +652,9 @@ class MainViewModel(
     }
 
     private fun looksLikeHttpUrl(text: String): Boolean {
-        if (!text.startsWith("http://", ignoreCase = true) && !text.startsWith("https://", ignoreCase = true)) {
-            return false
-        }
-        val withoutScheme = text.substringAfter("://")
+        val match = HTTP_URL_IN_TEXT_REGEX.find(text) ?: return false
+        val url = match.value
+        val withoutScheme = url.substringAfter("://")
         val host = withoutScheme.substringBefore('/').substringBefore('?')
         return host.contains('.') && host.length >= 4
     }
@@ -665,6 +668,7 @@ class MainViewModel(
 
     companion object {
         private const val PREVIEW_DEBOUNCE_MS = 450L
+        private val HTTP_URL_IN_TEXT_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 
         fun factory(
             repository: BuyListRepository,
