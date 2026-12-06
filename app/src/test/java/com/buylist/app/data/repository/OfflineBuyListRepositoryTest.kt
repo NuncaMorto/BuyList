@@ -2,6 +2,7 @@ package com.buylist.app.data.repository
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.buylist.app.data.ffi.CoreBridge
 import com.buylist.app.data.ffi.RecurrenceTransitionResult
@@ -37,6 +38,10 @@ class OfflineBuyListRepositoryTest {
             buyItemDao = database.buyItemDao(),
             categoryDao = database.categoryDao(),
             coreBridge = FakeCoreBridge(),
+            transactionRunner = object : TransactionRunner {
+                override suspend fun <T> run(block: suspend () -> T): T =
+                    database.withTransaction { block() }
+            },
         )
     }
 
@@ -227,9 +232,10 @@ class OfflineBuyListRepositoryTest {
 
         repository.markAsBought(soapId, nowEpochMs = t0 + 5_000L)
 
-        val boughtHistory = repository.observeBoughtHistory().first()
-        assertEquals(listOf(soapId), boughtHistory.map { it.id })
-        assertNull(boughtHistory.first().nextDueAt)
+        val boughtRecurring = repository.observeBoughtRecurringItems().first()
+        assertEquals(listOf(soapId), boughtRecurring.map { it.id })
+        assertNull(boughtRecurring.first().nextDueAt)
+        assertTrue(repository.observeBoughtHistory().first().isEmpty())
 
         repository.markRecurringDepleted(soapId, sendToTop = true, nowEpochMs = t0 + 10_000L)
 
@@ -256,6 +262,55 @@ class OfflineBuyListRepositoryTest {
 
         val queue = repository.observePriorityQueue().first()
         assertEquals(listOf(secondId, firstId), queue.map { it.id })
+    }
+
+    @Test
+    fun boughtHistoryContainsOnlyNonRecurringItemsWithoutDuplicates() = runTest {
+        val t0 = 1_700_000_000_000L
+        val recurringId = repository.saveItem(
+            BuyItemDraft(
+                title = "Detergente",
+                url = "https://www.amazon.com.br/dp/DET",
+                storeName = "Amazon",
+                imageUrl = null,
+                priceCents = 990L,
+                kind = ItemKind.RECURRING,
+                recurrenceMode = RecurrenceMode.ON_DEPLETION,
+            ),
+            nowEpochMs = t0,
+        )
+        val needId = repository.saveItem(
+            BuyItemDraft(
+                title = "Cabo USB-C",
+                url = "https://www.amazon.com.br/dp/USB",
+                storeName = "Amazon",
+                imageUrl = null,
+                priceCents = 3500L,
+                kind = ItemKind.NEED,
+            ),
+            nowEpochMs = t0 + 1_000L,
+        )
+        val wantId = repository.saveItem(
+            BuyItemDraft(
+                title = "Luminária",
+                url = "https://www.amazon.com.br/dp/LUM",
+                storeName = "Amazon",
+                imageUrl = null,
+                priceCents = 8900L,
+                kind = ItemKind.WANT,
+            ),
+            nowEpochMs = t0 + 2_000L,
+        )
+
+        repository.markAsBought(recurringId, nowEpochMs = t0 + 5_000L)
+        repository.markAsBought(needId, nowEpochMs = t0 + 6_000L)
+        repository.markAsBought(wantId, nowEpochMs = t0 + 7_000L)
+
+        val boughtRecurring = repository.observeBoughtRecurringItems().first()
+        val boughtHistory = repository.observeBoughtHistory().first()
+
+        assertEquals(listOf(recurringId), boughtRecurring.map { it.id })
+        assertEquals(listOf(wantId, needId), boughtHistory.map { it.id })
     }
 }
 

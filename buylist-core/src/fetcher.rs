@@ -1,4 +1,4 @@
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 use std::time::Duration;
 
 use reqwest::blocking::Client;
@@ -11,6 +11,8 @@ use crate::url_cleaner::normalize_product_url;
 use crate::{CoreError, ProductPreview};
 
 static RUSTLS_INIT: Once = Once::new();
+static STANDARD_CLIENT: OnceLock<Client> = OnceLock::new();
+static LOOPBACK_CLIENT: OnceLock<Client> = OnceLock::new();
 
 #[allow(deprecated)]
 fn ensure_rustls_provider() {
@@ -61,6 +63,20 @@ fn build_http_client(bypass_proxy: bool) -> Result<Client, CoreError> {
     })
 }
 
+fn http_client(bypass_proxy: bool) -> Result<&'static Client, CoreError> {
+    let cell = if bypass_proxy {
+        &LOOPBACK_CLIENT
+    } else {
+        &STANDARD_CLIENT
+    };
+    if let Some(client) = cell.get() {
+        return Ok(client);
+    }
+    let built = build_http_client(bypass_proxy)?;
+    let _ = cell.set(built);
+    Ok(cell.get().expect("OnceLock initialized"))
+}
+
 fn url_only_preview(normalized_url: String) -> ProductPreview {
     let store = detect_store(&normalized_url);
     ProductPreview {
@@ -78,7 +94,7 @@ fn url_only_preview(normalized_url: String) -> ProductPreview {
 
 pub fn fetch_product_preview(raw_url_or_text: &str) -> Result<ProductPreview, CoreError> {
     let normalized_input_url = normalize_product_url(raw_url_or_text)?;
-    let client = build_http_client(is_loopback_url(&normalized_input_url))?;
+    let client = http_client(is_loopback_url(&normalized_input_url))?;
 
     let response = client
         .get(&normalized_input_url)
