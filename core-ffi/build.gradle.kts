@@ -1,5 +1,5 @@
+import gobley.gradle.GobleyHost
 import gobley.gradle.cargo.dsl.jvm
-import gobley.gradle.rust.targets.RustWindowsTarget
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -40,7 +40,7 @@ kotlin {
 cargo {
     packageDirectory = rootProject.layout.projectDirectory.dir("buylist-core")
     builds.jvm {
-        androidUnitTest = (rustTarget == RustWindowsTarget.X64)
+        androidUnitTest = (rustTarget == GobleyHost.current.rustTarget)
     }
 }
 

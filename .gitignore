@@ -1,7 +1,24 @@
 .gradle/
+.kotlin/
 build/
 **/build/
 local.properties
 .idea/
 *.iml
 buylist-core/target/
+
+# Signing & Secrets (NEVER commit)
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore.properties
+.env
+.env.*
+
+# Build outputs & OS clutter
+*.apk
+*.aab
+.DS_Store
+Thumbs.db
