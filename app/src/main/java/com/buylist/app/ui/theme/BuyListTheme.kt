@@ -4,26 +4,85 @@ import android.os.Build
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.buylist.app.model.ItemKind
+
+// BuyList Signature Emerald Expressive Palette — Light
+val BuyListPrimaryLight = Color(0xFF0E6B47)
+val BuyListPrimaryContainerLight = Color(0xFF9CEBC6)
+val BuyListSecondaryLight = Color(0xFF4A6358)
+val BuyListTertiaryLight = Color(0xFF006874)
+val BuyListTertiaryContainerLight = Color(0xFF9EEFFD)
+val BuyListSurfaceLight = Color(0xFFF3F8F4)
+val BuyListSurfaceContainerLowestLight = Color(0xFFFFFFFF)
+val BuyListSurfaceContainerLowLight = Color(0xFFECF3EE)
+val BuyListSurfaceContainerHighLight = Color(0xFFE1EBE4)
+
+// BuyList Signature Emerald Expressive Palette — Dark
+val BuyListPrimaryDark = Color(0xFF8AD6B3)
+val BuyListPrimaryContainerDark = Color(0xFF005138)
+val BuyListSecondaryDark = Color(0xFFB2CCC0)
+val BuyListTertiaryDark = Color(0xFF4FD8EB)
+val BuyListTertiaryContainerDark = Color(0xFF004F58)
+val BuyListSurfaceDark = Color(0xFF0F1512)
+val BuyListSurfaceContainerLowestDark = Color(0xFF0A100D)
+val BuyListSurfaceContainerLowDark = Color(0xFF171D1A)
+val BuyListSurfaceContainerHighDark = Color(0xFF252B28)
+
+@Immutable
+data class BuyListSemanticColors(
+    val wantAccent: Color,
+    val wantContainer: Color,
+    val onWantContainer: Color,
+)
+
+val LightBuyListSemantics = BuyListSemanticColors(
+    wantAccent = Color(0xFFC84B37),
+    wantContainer = Color(0xFFFFDAD4),
+    onWantContainer = Color(0xFF3E0500),
+)
+
+val DarkBuyListSemantics = BuyListSemanticColors(
+    wantAccent = Color(0xFFFFB4A8),
+    wantContainer = Color(0xFF7D2B1F),
+    onWantContainer = Color(0xFFFFDAD4),
+)
+
+val LocalBuyListSemantics = staticCompositionLocalOf { LightBuyListSemantics }
+val LocalBuyListDarkTheme = staticCompositionLocalOf { false }
 
 @Immutable
 data class BadgeColors(
@@ -70,123 +129,103 @@ val ExpressiveShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
-// Refined Editorial Material 3 Expressive Fallback Palettes (API < 31 or dynamicColor = false)
-private val ExpressiveLightColorScheme = lightColorScheme(
-    primary = Color(0xFF2351A6),
+val BuyListLightColorScheme = lightColorScheme(
+    primary = BuyListPrimaryLight,
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFD9E4FF),
-    onPrimaryContainer = Color(0xFF0A2457),
-    secondary = Color(0xFF0E6D61),
+    primaryContainer = BuyListPrimaryContainerLight,
+    onPrimaryContainer = Color(0xFF002114),
+    secondary = BuyListSecondaryLight,
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFC2F0E6),
-    onSecondaryContainer = Color(0xFF033730),
-    tertiary = Color(0xFFB55422),
+    secondaryContainer = Color(0xFFCCE8DA),
+    onSecondaryContainer = Color(0xFF062017),
+    tertiary = BuyListTertiaryLight,
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFFFDCCB),
-    onTertiaryContainer = Color(0xFF421802),
-    background = Color(0xFFF6F7FB),
-    onBackground = Color(0xFF151922),
-    surface = Color(0xFFF6F7FB),
-    onSurface = Color(0xFF151922),
-    surfaceVariant = Color(0xFFE5EAF4),
-    onSurfaceVariant = Color(0xFF464E60),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF0F3FA),
-    surfaceContainer = Color(0xFFEAEFF8),
-    surfaceContainerHigh = Color(0xFFE2E8F4),
-    surfaceContainerHighest = Color(0xFFDBE2F0),
-    outline = Color(0xFF757F94),
-    outlineVariant = Color(0xFFC9D1E1),
+    tertiaryContainer = BuyListTertiaryContainerLight,
+    onTertiaryContainer = Color(0xFF001F24),
+    background = BuyListSurfaceLight,
+    onBackground = Color(0xFF171D1A),
+    surface = BuyListSurfaceLight,
+    onSurface = Color(0xFF171D1A),
+    surfaceVariant = Color(0xFFDBE5DF),
+    onSurfaceVariant = Color(0xFF404944),
+    surfaceContainerLowest = BuyListSurfaceContainerLowestLight,
+    surfaceContainerLow = BuyListSurfaceContainerLowLight,
+    surfaceContainer = Color(0xFFE6EFE9),
+    surfaceContainerHigh = BuyListSurfaceContainerHighLight,
+    surfaceContainerHighest = Color(0xFFDBE5DE),
+    outline = Color(0xFF707974),
+    outlineVariant = Color(0xFFBFC9C2),
     error = Color(0xFFBA1A1A),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFDAD6),
     onErrorContainer = Color(0xFF410002),
 )
 
-private val ExpressiveDarkColorScheme = darkColorScheme(
-    primary = Color(0xFFADC6FF),
-    onPrimary = Color(0xFF052969),
-    primaryContainer = Color(0xFF193E83),
-    onPrimaryContainer = Color(0xFFD9E4FF),
-    secondary = Color(0xFF83D5C7),
-    onSecondary = Color(0xFF003730),
-    secondaryContainer = Color(0xFF0D5148),
-    onSecondaryContainer = Color(0xFFC2F0E6),
-    tertiary = Color(0xFFFFB691),
-    onTertiary = Color(0xFF5A2104),
-    tertiaryContainer = Color(0xFF7D3612),
-    onTertiaryContainer = Color(0xFFFFDCCB),
-    background = Color(0xFF0F131A),
-    onBackground = Color(0xFFE3E7F2),
-    surface = Color(0xFF0F131A),
-    onSurface = Color(0xFFE3E7F2),
-    surfaceVariant = Color(0xFF262D3B),
-    onSurfaceVariant = Color(0xFFB5C0D4),
-    surfaceContainerLowest = Color(0xFF0A0D13),
-    surfaceContainerLow = Color(0xFF151A23),
-    surfaceContainer = Color(0xFF1A202B),
-    surfaceContainerHigh = Color(0xFF222936),
-    surfaceContainerHighest = Color(0xFF2B3343),
-    outline = Color(0xFF8893A8),
-    outlineVariant = Color(0xFF3C4558),
+val BuyListDarkColorScheme = darkColorScheme(
+    primary = BuyListPrimaryDark,
+    onPrimary = Color(0xFF003824),
+    primaryContainer = BuyListPrimaryContainerDark,
+    onPrimaryContainer = Color(0xFF9CEBC6),
+    secondary = BuyListSecondaryDark,
+    onSecondary = Color(0xFF1D352B),
+    secondaryContainer = Color(0xFF334B41),
+    onSecondaryContainer = Color(0xFFCCE8DA),
+    tertiary = BuyListTertiaryDark,
+    onTertiary = Color(0xFF00363D),
+    tertiaryContainer = BuyListTertiaryContainerDark,
+    onTertiaryContainer = Color(0xFF9EEFFD),
+    background = BuyListSurfaceDark,
+    onBackground = Color(0xFFDFE4DF),
+    surface = BuyListSurfaceDark,
+    onSurface = Color(0xFFDFE4DF),
+    surfaceVariant = Color(0xFF404944),
+    onSurfaceVariant = Color(0xFFBFC9C2),
+    surfaceContainerLowest = BuyListSurfaceContainerLowestDark,
+    surfaceContainerLow = BuyListSurfaceContainerLowDark,
+    surfaceContainer = Color(0xFF1B221E),
+    surfaceContainerHigh = BuyListSurfaceContainerHighDark,
+    surfaceContainerHighest = Color(0xFF303633),
+    outline = Color(0xFF89938D),
+    outlineVariant = Color(0xFF404944),
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005),
     errorContainer = Color(0xFF93000A),
     onErrorContainer = Color(0xFFFFDAD6),
 )
 
-// Harmonized Semantic Kind Colors (Emerald/Teal for Recurring, Cobalt/Indigo for Need, Warm Coral/Amber for Want)
-private val LightItemKindColors = ItemKindColorScheme(
+private val DefaultLightItemKindColors = ItemKindColorScheme(
     recurring = BadgeColors(
-        container = Color(0xFFC8F2E8),
-        onContainer = Color(0xFF06443B),
-        accent = Color(0xFF0F8B78),
+        container = BuyListLightColorScheme.tertiaryContainer,
+        onContainer = BuyListLightColorScheme.onTertiaryContainer,
+        accent = BuyListLightColorScheme.tertiary,
     ),
     need = BadgeColors(
-        container = Color(0xFFD7E4FF),
-        onContainer = Color(0xFF0F3170),
-        accent = Color(0xFF2B5FC2),
+        container = BuyListLightColorScheme.primaryContainer,
+        onContainer = BuyListLightColorScheme.onPrimaryContainer,
+        accent = BuyListLightColorScheme.primary,
     ),
     want = BadgeColors(
-        container = Color(0xFFFFE2D1),
-        onContainer = Color(0xFF5D2508),
-        accent = Color(0xFFD9642C),
+        container = LightBuyListSemantics.wantContainer,
+        onContainer = LightBuyListSemantics.onWantContainer,
+        accent = LightBuyListSemantics.wantAccent,
     ),
 )
 
-private val DarkItemKindColors = ItemKindColorScheme(
-    recurring = BadgeColors(
-        container = Color(0xFF104A42),
-        onContainer = Color(0xFFB6F2E4),
-        accent = Color(0xFF4CD6BE),
-    ),
-    need = BadgeColors(
-        container = Color(0xFF193975),
-        onContainer = Color(0xFFD2E2FF),
-        accent = Color(0xFF85ADFF),
-    ),
-    want = BadgeColors(
-        container = Color(0xFF662E12),
-        onContainer = Color(0xFFFFDBC7),
-        accent = Color(0xFFFF9C6B),
-    ),
-)
+val LocalItemKindColors = staticCompositionLocalOf { DefaultLightItemKindColors }
 
-val LocalItemKindColors = staticCompositionLocalOf { LightItemKindColors }
-
-private val BuyListTypography = Typography(
+val BuyListTypography = Typography(
     displaySmall = TextStyle(
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 32.sp,
-        lineHeight = 38.sp,
-        letterSpacing = (-0.6).sp,
+        fontWeight = FontWeight.Bold,
+        fontSize = 36.sp,
+        lineHeight = 42.sp,
+        letterSpacing = (-0.5).sp,
         fontFeatureSettings = "tnum",
     ),
     headlineMedium = TextStyle(
-        fontWeight = FontWeight.ExtraBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
         lineHeight = 34.sp,
-        letterSpacing = (-0.4).sp,
+        letterSpacing = (-0.5).sp,
         fontFeatureSettings = "tnum",
     ),
     headlineSmall = TextStyle(
@@ -232,7 +271,7 @@ private val BuyListTypography = Typography(
         fontFeatureSettings = "tnum",
     ),
     labelMedium = TextStyle(
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontFeatureSettings = "tnum",
@@ -245,10 +284,11 @@ private val BuyListTypography = Typography(
     ),
 )
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun BuyListTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -256,14 +296,36 @@ fun BuyListTheme(
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> ExpressiveDarkColorScheme
-        else -> ExpressiveLightColorScheme
+        darkTheme -> BuyListDarkColorScheme
+        else -> BuyListLightColorScheme
     }
-    val kindColors = if (darkTheme) DarkItemKindColors else LightItemKindColors
+    val semantics = if (darkTheme) DarkBuyListSemantics else LightBuyListSemantics
+    val kindColors = ItemKindColorScheme(
+        recurring = BadgeColors(
+            container = colorScheme.tertiaryContainer,
+            onContainer = colorScheme.onTertiaryContainer,
+            accent = colorScheme.tertiary,
+        ),
+        need = BadgeColors(
+            container = colorScheme.primaryContainer,
+            onContainer = colorScheme.onPrimaryContainer,
+            accent = colorScheme.primary,
+        ),
+        want = BadgeColors(
+            container = semantics.wantContainer,
+            onContainer = semantics.onWantContainer,
+            accent = semantics.wantAccent,
+        ),
+    )
 
-    CompositionLocalProvider(LocalItemKindColors provides kindColors) {
-        MaterialTheme(
+    CompositionLocalProvider(
+        LocalBuyListSemantics provides semantics,
+        LocalBuyListDarkTheme provides darkTheme,
+        LocalItemKindColors provides kindColors,
+    ) {
+        MaterialExpressiveTheme(
             colorScheme = colorScheme,
+            motionScheme = MotionScheme.expressive(),
             shapes = ExpressiveShapes,
             typography = BuyListTypography,
             content = content,
@@ -271,7 +333,53 @@ fun BuyListTheme(
     }
 }
 
-fun parseCategoryColor(colorHex: String, fallback: Color = Color(0xFF4F6D9A)): Color {
+@Composable
+fun segmentedListCardContainerColor(): Color = if (LocalBuyListDarkTheme.current) {
+    MaterialTheme.colorScheme.surfaceContainerLow
+} else {
+    MaterialTheme.colorScheme.surfaceContainerLowest
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ItemKind.expressiveShape(): Shape = when (this) {
+    ItemKind.RECURRING -> MaterialShapes.Clover4Leaf.toShape()
+    ItemKind.NEED -> MaterialShapes.Arch.toShape()
+    ItemKind.WANT -> MaterialShapes.Sunny.toShape()
+}
+
+fun ItemKind.expressiveIcon(): ImageVector = when (this) {
+    ItemKind.RECURRING -> BuyListIcons.RecurringCycle
+    ItemKind.NEED -> BuyListIcons.Check
+    ItemKind.WANT -> BuyListIcons.Sparkle
+}
+
+@Composable
+fun ItemKindShapeBadge(
+    kind: ItemKind,
+    modifier: Modifier = Modifier,
+    size: Dp = 28.dp,
+    iconSize: Dp = 15.dp,
+    containerColor: Color = LocalItemKindColors.current.forKind(kind).container,
+    contentColor: Color = LocalItemKindColors.current.forKind(kind).onContainer,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(kind.expressiveShape())
+            .background(containerColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = kind.expressiveIcon(),
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+fun parseCategoryColor(colorHex: String, fallback: Color = Color(0xFF4A6358)): Color {
     val cleaned = colorHex.trim().removePrefix("#")
     val parsed = cleaned.toLongOrNull(16) ?: return fallback
     return when (cleaned.length) {

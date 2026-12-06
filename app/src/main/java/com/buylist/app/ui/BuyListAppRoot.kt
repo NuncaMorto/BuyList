@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -23,7 +24,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,14 +42,16 @@ import com.buylist.app.ui.screens.RecurringStockScreen
 import com.buylist.app.ui.state.AppTab
 import com.buylist.app.ui.state.UiEffect
 import com.buylist.app.ui.theme.BuyListTheme
-import com.buylist.app.ui.theme.ExpressiveMotion
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun BuyListAppRoot(
     repository: BuyListRepository,
     sharedLinkHolder: SharedLinkHolder,
 ) {
-    BuyListTheme {
+    var useDynamicColor by rememberSaveable { mutableStateOf(false) }
+
+    BuyListTheme(dynamicColor = useDynamicColor) {
         val viewModel: MainViewModel = viewModel(
             factory = MainViewModel.factory(
                 repository = repository,
@@ -62,7 +67,7 @@ fun BuyListAppRoot(
             AppTab.QUEUE -> queueListState
             AppTab.STOCK_AND_HISTORY -> stockListState
         }
-        val fabExpanded by rememberIsScrollingUpOrAtTop(activeListState)
+        val toolbarExpanded by rememberIsScrollingUpOrAtTop(activeListState)
 
         LaunchedEffect(viewModel) {
             viewModel.effects.collect { effect ->
@@ -86,6 +91,9 @@ fun BuyListAppRoot(
             }
         }
 
+        val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
+        val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -95,14 +103,14 @@ fun BuyListAppRoot(
                 targetState = uiState.activeTab,
                 transitionSpec = {
                     val forward = targetState.ordinal > initialState.ordinal
-                    val enterSlide = slideInHorizontally(ExpressiveMotion.spatialSpring()) { width ->
+                    val enterSlide = slideInHorizontally(spatialSpec) { width ->
                         if (forward) width / 8 else -width / 8
                     }
-                    val exitSlide = slideOutHorizontally(ExpressiveMotion.spatialSpring()) { width ->
+                    val exitSlide = slideOutHorizontally(spatialSpec) { width ->
                         if (forward) -width / 8 else width / 8
                     }
-                    (fadeIn(ExpressiveMotion.effectsSpring()) + enterSlide) togetherWith
-                        (fadeOut(ExpressiveMotion.effectsSpring()) + exitSlide)
+                    (fadeIn(effectsSpec) + enterSlide) togetherWith
+                        (fadeOut(effectsSpec) + exitSlide)
                 },
                 label = "appTabTransition",
             ) { tab ->
@@ -111,6 +119,8 @@ fun BuyListAppRoot(
                         PriorityQueueScreen(
                             uiState = uiState,
                             listState = queueListState,
+                            useDynamicColor = useDynamicColor,
+                            onToggleDynamicColor = { useDynamicColor = !useDynamicColor },
                             onSelectKind = viewModel::selectKindFilter,
                             onSelectCategory = viewModel::selectCategoryFilter,
                             onClearFilters = viewModel::clearFilters,
@@ -138,7 +148,7 @@ fun BuyListAppRoot(
                 }
             }
 
-            // Snackbar positioned cleanly above the floating navigation island
+            // Snackbar positioned cleanly above the floating toolbar island
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
@@ -147,12 +157,12 @@ fun BuyListAppRoot(
                     .padding(start = 16.dp, end = 16.dp, bottom = 92.dp),
             )
 
-            // Material 3 Expressive Floating Rounded Pill Navigation Island + Companion FAB
+            // Material 3 Expressive HorizontalFloatingToolbar + Companion Expressive FAB
             ExpressiveFloatingBar(
                 activeTab = uiState.activeTab,
                 queueCount = uiState.totalQueueCount,
                 stockCount = uiState.boughtRecurringItems.size,
-                fabExpanded = fabExpanded,
+                toolbarExpanded = toolbarExpanded,
                 onSelectTab = viewModel::selectTab,
                 onAddClick = { viewModel.openAddSheet() },
                 modifier = Modifier.align(Alignment.BottomCenter),

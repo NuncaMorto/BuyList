@@ -2,7 +2,6 @@ package com.buylist.app.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,10 +23,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,12 +45,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.buylist.app.model.BuyItem
+import com.buylist.app.model.ItemKind
 import com.buylist.app.model.RecurrenceMode
 import com.buylist.app.ui.components.ProductThumbnail
+import com.buylist.app.ui.components.SegmentedCardPosition
+import com.buylist.app.ui.components.animateSegmentedCardShape
+import com.buylist.app.ui.components.segmentedCardPosition
 import com.buylist.app.ui.state.StockSubTab
 import com.buylist.app.ui.theme.BuyListIcons
-import com.buylist.app.ui.theme.ExpressiveMotion
+import com.buylist.app.ui.theme.ItemKindShapeBadge
 import com.buylist.app.ui.theme.LocalItemKindColors
+import com.buylist.app.ui.theme.segmentedListCardContainerColor
 import com.buylist.app.ui.util.computeRecurrenceProgress
 import com.buylist.app.ui.util.formatDatePtBr
 import com.buylist.app.ui.util.formatPrice
@@ -80,20 +85,19 @@ fun RecurringStockScreen(
             top = 8.dp,
             bottom = 124.dp + navBarBottom,
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         item(key = "stock_editorial_header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(top = 6.dp, bottom = 4.dp),
+                    .padding(top = 6.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
                     text = "Estoque & Histórico",
                     style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
 
@@ -117,12 +121,14 @@ fun RecurringStockScreen(
                         )
                     }
                 } else {
-                    items(
+                    val count = boughtRecurringItems.size
+                    itemsIndexed(
                         items = boughtRecurringItems,
-                        key = { "recurring_${it.id}" },
-                    ) { item ->
+                        key = { _, item -> "recurring_${item.id}" },
+                    ) { index, item ->
                         RecurringStockCard(
                             item = item,
+                            position = segmentedCardPosition(index = index, totalCount = count),
                             onMarkDepleted = { onMarkDepleted(item) },
                             onEdit = { onEditItem(item) },
                             modifier = Modifier.animateItem(),
@@ -141,12 +147,14 @@ fun RecurringStockScreen(
                         )
                     }
                 } else {
-                    items(
+                    val count = boughtHistoryItems.size
+                    itemsIndexed(
                         items = boughtHistoryItems,
-                        key = { "history_${it.id}" },
-                    ) { item ->
+                        key = { _, item -> "history_${item.id}" },
+                    ) { index, item ->
                         BoughtHistoryCard(
                             item = item,
+                            position = segmentedCardPosition(index = index, totalCount = count),
                             onRestoreToQueue = { onRestoreToQueue(item) },
                             onDelete = { onDeleteItem(item) },
                             modifier = Modifier.animateItem(),
@@ -194,6 +202,7 @@ private fun StockSegmentedSwitcher(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SegmentedPillOption(
     label: String,
@@ -207,7 +216,7 @@ private fun SegmentedPillOption(
         } else {
             Color.Transparent
         },
-        animationSpec = ExpressiveMotion.effectsSpring(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "stockTabContainer",
     )
     val content by animateColorAsState(
@@ -216,7 +225,7 @@ private fun SegmentedPillOption(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        animationSpec = ExpressiveMotion.effectsSpring(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "stockTabContent",
     )
 
@@ -239,9 +248,11 @@ private fun SegmentedPillOption(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun RecurringStockCard(
     item: BuyItem,
+    position: SegmentedCardPosition,
     onMarkDepleted: () -> Unit,
     onEdit: () -> Unit,
     modifier: Modifier = Modifier,
@@ -263,10 +274,8 @@ private fun RecurringStockCard(
     Surface(
         onClick = onEdit,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shadowElevation = 1.5.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        shape = animateSegmentedCardShape(position = position),
+        color = segmentedListCardContainerColor(),
     ) {
         Column(
             modifier = Modifier
@@ -283,21 +292,30 @@ private fun RecurringStockCard(
                     imageUrl = item.imageUrl,
                     contentDescription = item.title,
                     size = 68.dp,
-                    cornerRadius = 18.dp,
+                    cornerRadius = 16.dp,
                 )
 
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ItemKindShapeBadge(
+                            kind = ItemKind.RECURRING,
+                            size = 22.dp,
+                            iconSize = 12.dp,
+                        )
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -306,7 +324,7 @@ private fun RecurringStockCard(
                         Text(
                             text = formatPrice(item.priceCents, item.currency),
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
                         )
                         if (item.storeName.isNotBlank()) {
@@ -334,7 +352,7 @@ private fun RecurringStockCard(
             if (item.recurrenceMode == RecurrenceMode.INTERVAL_DAYS && progress != null) {
                 val animatedProgress by animateFloatAsState(
                     targetValue = progress.coerceIn(0.04f, 1f),
-                    animationSpec = ExpressiveMotion.gentleSpatialSpring(),
+                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                     label = "recurrenceProgress",
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -424,6 +442,7 @@ private fun RecurringStockCard(
 @Composable
 private fun BoughtHistoryCard(
     item: BuyItem,
+    position: SegmentedCardPosition,
     onRestoreToQueue: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -432,8 +451,8 @@ private fun BoughtHistoryCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = animateSegmentedCardShape(position = position),
+        color = segmentedListCardContainerColor(),
     ) {
         Column(
             modifier = Modifier
@@ -457,14 +476,24 @@ private fun BoughtHistoryCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ItemKindShapeBadge(
+                            kind = item.kind,
+                            size = 20.dp,
+                            iconSize = 11.dp,
+                        )
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),

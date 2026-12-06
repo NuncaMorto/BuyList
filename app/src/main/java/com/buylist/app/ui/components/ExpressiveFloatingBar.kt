@@ -1,31 +1,23 @@
 package com.buylist.app.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,14 +34,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.buylist.app.ui.state.AppTab
 import com.buylist.app.ui.theme.BuyListIcons
-import com.buylist.app.ui.theme.ExpressiveMotion
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveFloatingBar(
     activeTab: AppTab,
     queueCount: Int,
     stockCount: Int,
-    fabExpanded: Boolean,
+    toolbarExpanded: Boolean,
     onSelectTab: (AppTab) -> Unit,
     onAddClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -73,103 +65,60 @@ fun ExpressiveFloatingBar(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // 1. Floating Pill Capsule Navigation
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                shadowElevation = 10.dp,
-                tonalElevation = 3.dp,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                ),
-                modifier = Modifier.height(64.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .padding(6.dp)
-                        .animateContentSize(animationSpec = ExpressiveMotion.spatialSpring()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FloatingNavDestination(
-                        label = "Fila",
-                        icon = BuyListIcons.QueueList,
-                        count = queueCount,
-                        selected = activeTab == AppTab.QUEUE,
-                        onClick = {
-                            if (activeTab != AppTab.QUEUE) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectTab(AppTab.QUEUE)
-                            }
-                        },
-                    )
-                    FloatingNavDestination(
-                        label = "Estoque",
-                        icon = BuyListIcons.RecurringCycle,
-                        count = stockCount,
-                        selected = activeTab == AppTab.STOCK_AND_HISTORY,
-                        onClick = {
-                            if (activeTab != AppTab.STOCK_AND_HISTORY) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectTab(AppTab.STOCK_AND_HISTORY)
-                            }
-                        },
-                    )
-                }
-            }
-
-            // 2. Companion Expressive FAB
-            Surface(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onAddClick()
-                },
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shadowElevation = 10.dp,
-                modifier = Modifier
-                    .height(64.dp)
-                    .animateContentSize(animationSpec = ExpressiveMotion.spatialSpring()),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = if (fabExpanded) 20.dp else 19.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
+        HorizontalFloatingToolbar(
+            expanded = toolbarExpanded,
+            floatingActionButton = {
+                FloatingToolbarDefaults.VibrantFloatingActionButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onAddClick()
+                    },
+                    shape = RoundedCornerShape(20.dp),
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                 ) {
                     Icon(
                         imageVector = BuyListIcons.Add,
                         contentDescription = "Novo item",
                         modifier = Modifier.size(26.dp),
                     )
-                    AnimatedVisibility(
-                        visible = fabExpanded,
-                        enter = fadeIn(ExpressiveMotion.effectsSpring()) +
-                            expandHorizontally(ExpressiveMotion.spatialSpring()),
-                        exit = fadeOut(ExpressiveMotion.effectsSpring()) +
-                            shrinkHorizontally(ExpressiveMotion.spatialSpring()),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Novo",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                            )
-                        }
-                    }
                 }
-            }
-        }
+            },
+            colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
+                toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                toolbarContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+            content = {
+                FloatingNavDestination(
+                    label = "Fila",
+                    icon = BuyListIcons.QueueList,
+                    count = queueCount,
+                    selected = activeTab == AppTab.QUEUE,
+                    onClick = {
+                        if (activeTab != AppTab.QUEUE) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectTab(AppTab.QUEUE)
+                        }
+                    },
+                )
+                FloatingNavDestination(
+                    label = "Estoque",
+                    icon = BuyListIcons.RecurringCycle,
+                    count = stockCount,
+                    selected = activeTab == AppTab.STOCK_AND_HISTORY,
+                    onClick = {
+                        if (activeTab != AppTab.STOCK_AND_HISTORY) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectTab(AppTab.STOCK_AND_HISTORY)
+                        }
+                    },
+                )
+            },
+        )
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun FloatingNavDestination(
     label: String,
@@ -184,7 +133,7 @@ private fun FloatingNavDestination(
         } else {
             Color.Transparent
         },
-        animationSpec = ExpressiveMotion.effectsSpring(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "navPillContainer",
     )
     val contentColor by animateColorAsState(
@@ -193,29 +142,29 @@ private fun FloatingNavDestination(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        animationSpec = ExpressiveMotion.effectsSpring(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "navPillContent",
     )
     val badgeBgColor by animateColorAsState(
         targetValue = if (selected) {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
+            MaterialTheme.colorScheme.surfaceContainerHighest
         },
-        animationSpec = ExpressiveMotion.effectsSpring(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "navBadgeBg",
     )
 
     Row(
         modifier = Modifier
-            .fillMaxHeight()
+            .height(48.dp)
             .clip(CircleShape)
             .background(containerColor)
             .clickable(
                 role = Role.Tab,
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {

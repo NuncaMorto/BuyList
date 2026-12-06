@@ -24,11 +24,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -43,7 +44,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -55,14 +55,14 @@ import com.buylist.app.model.ItemKind
 import com.buylist.app.model.RecurrenceMode
 import com.buylist.app.ui.state.AddEditSheetState
 import com.buylist.app.ui.theme.BuyListIcons
-import com.buylist.app.ui.theme.ExpressiveMotion
+import com.buylist.app.ui.theme.ItemKindShapeBadge
 import com.buylist.app.ui.theme.LocalItemKindColors
 import com.buylist.app.ui.theme.parseCategoryColor
 import com.buylist.app.ui.util.labelPtBr
 
 private val INTERVAL_PRESETS = listOf(15, 30, 60, 90)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AddEditItemSheet(
     state: AddEditSheetState,
@@ -202,11 +202,36 @@ fun AddEditItemSheet(
                 }
 
                 AnimatedVisibility(visible = state.isFetchingPreview) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CircleShape),
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            ContainedLoadingIndicator()
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = linkExtractionMicrocopy(state.url),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Text(
+                                    text = "Buscando foto, título e preço automaticamente",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                )
+                            }
+                        }
+                    }
                 }
 
                 AnimatedVisibility(visible = state.previewMessage != null) {
@@ -338,7 +363,7 @@ fun AddEditItemSheet(
                                 } else {
                                     MaterialTheme.colorScheme.surfaceContainerHigh
                                 },
-                                animationSpec = ExpressiveMotion.effectsSpring(),
+                                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                                 label = "currencyPillBg",
                             )
                             val fg by animateColorAsState(
@@ -347,7 +372,7 @@ fun AddEditItemSheet(
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                animationSpec = ExpressiveMotion.effectsSpring(),
+                                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                                 label = "currencyPillFg",
                             )
                             Surface(
@@ -381,7 +406,7 @@ fun AddEditItemSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                // 3 colored expressive kind selectors
+                // 3 colored expressive kind selectors with organic MaterialShapes badges
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -391,33 +416,49 @@ fun AddEditItemSheet(
                         val colors = kindColors.forKind(kind)
                         val container by animateColorAsState(
                             targetValue = if (selected) colors.container else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            animationSpec = ExpressiveMotion.effectsSpring(),
+                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                             label = "kindSelectorContainer",
                         )
                         val content by animateColorAsState(
                             targetValue = if (selected) colors.onContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            animationSpec = ExpressiveMotion.effectsSpring(),
+                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                             label = "kindSelectorContent",
                         )
                         Surface(
                             onClick = { onKindChanged(kind) },
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             color = container,
                             border = if (selected) BorderStroke(1.5.dp, colors.accent) else null,
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text(
-                                text = kind.labelPtBr(),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = content,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            Column(
                                 modifier = Modifier
-                                    .padding(horizontal = 8.dp, vertical = 12.dp)
-                                    .fillMaxWidth(),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                ItemKindShapeBadge(
+                                    kind = kind,
+                                    size = 30.dp,
+                                    iconSize = 15.dp,
+                                    containerColor = if (selected) {
+                                        colors.accent.copy(alpha = 0.2f)
+                                    } else {
+                                        colors.container
+                                    },
+                                    contentColor = colors.onContainer,
+                                )
+                                Text(
+                                    text = kind.labelPtBr(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = content,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                )
+                            }
                         }
                     }
                 }
@@ -733,5 +774,33 @@ private fun RecurrenceModePill(
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 10.dp),
         )
+    }
+}
+
+internal fun linkExtractionMicrocopy(rawUrl: String): String {
+    val normalized = rawUrl.trim().lowercase()
+    if (normalized.isEmpty()) return "Extraindo dados do link..."
+
+    val host = normalized
+        .removePrefix("https://")
+        .removePrefix("http://")
+        .substringBefore('/')
+        .substringBefore('?')
+        .removePrefix("www.")
+        .removePrefix("m.")
+
+    return when {
+        host.contains("amazon.") || host == "amzn.to" || host == "a.co" -> "Lendo link da Amazon..."
+        host.contains("mercadolivre.") || host.contains("mercadolibre.") || host == "meli.la" -> "Lendo link do Mercado Livre..."
+        host.contains("shopee.") || host == "s.shopee.com.br" -> "Lendo link da Shopee..."
+        host.contains("magazineluiza.") || host.contains("magalu.") -> "Lendo link da Magalu..."
+        host.contains("kabum.") -> "Lendo link da KaBuM!..."
+        host.contains("aliexpress.") -> "Lendo link do AliExpress..."
+        host.contains("americanas.") -> "Lendo link da Americanas..."
+        host.contains("casasbahia.") -> "Lendo link da Casas Bahia..."
+        host.contains("nike.") -> "Lendo link da Nike..."
+        host.contains("adidas.") -> "Lendo link da Adidas..."
+        host.contains('.') && host.length >= 4 -> "Lendo link da loja..."
+        else -> "Extraindo dados do link..."
     }
 }

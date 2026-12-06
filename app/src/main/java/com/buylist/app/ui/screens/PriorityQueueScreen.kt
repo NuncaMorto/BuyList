@@ -1,9 +1,11 @@
 package com.buylist.app.ui.screens
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,13 +29,19 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -44,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -56,10 +65,10 @@ import com.buylist.app.model.BuyItem
 import com.buylist.app.model.Category
 import com.buylist.app.model.ItemKind
 import com.buylist.app.ui.components.BuyItemCard
+import com.buylist.app.ui.components.segmentedCardPosition
 import com.buylist.app.ui.state.MainUiState
 import com.buylist.app.ui.state.QueueFinancialSummary
 import com.buylist.app.ui.theme.BuyListIcons
-import com.buylist.app.ui.theme.ExpressiveMotion
 import com.buylist.app.ui.theme.LocalItemKindColors
 import com.buylist.app.ui.theme.parseCategoryColor
 import com.buylist.app.ui.util.formatPrice
@@ -69,6 +78,8 @@ import com.buylist.app.ui.util.pluralLabelPtBr
 fun PriorityQueueScreen(
     uiState: MainUiState,
     listState: LazyListState,
+    useDynamicColor: Boolean,
+    onToggleDynamicColor: () -> Unit,
     onSelectKind: (ItemKind?) -> Unit,
     onSelectCategory: (Long?) -> Unit,
     onClearFilters: () -> Unit,
@@ -101,10 +112,14 @@ fun PriorityQueueScreen(
             top = 8.dp,
             bottom = 124.dp + navBarBottom,
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         item(key = "editorial_header") {
-            EditorialQueueHeader()
+            EditorialQueueHeader(
+                useDynamicColor = useDynamicColor,
+                onToggleDynamicColor = onToggleDynamicColor,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
         }
 
         item(key = "financial_summary") {
@@ -113,6 +128,7 @@ fun PriorityQueueScreen(
                 stockedRecurringCount = uiState.boughtRecurringItems.size,
                 hasActiveFilter = uiState.hasActiveFilter,
                 onOpenStockTab = onOpenStockTab,
+                modifier = Modifier.padding(bottom = 10.dp),
             )
         }
 
@@ -123,6 +139,7 @@ fun PriorityQueueScreen(
                 categories = uiState.categories,
                 onSelectKind = onSelectKind,
                 onSelectCategory = onSelectCategory,
+                modifier = Modifier.padding(bottom = 10.dp),
             )
         }
 
@@ -134,11 +151,13 @@ fun PriorityQueueScreen(
                 )
             }
         } else {
+            val totalCount = uiState.visibleQueueItems.size
             itemsIndexed(
                 items = uiState.visibleQueueItems,
                 key = { _, item -> item.id },
             ) { index, item ->
                 val isDragging = draggingItemId == item.id
+                val position = segmentedCardPosition(index = index, totalCount = totalCount)
                 val dragHandleModifier = Modifier.pointerInput(item.id) {
                     detectDragGestures(
                         onDragStart = {
@@ -200,6 +219,7 @@ fun PriorityQueueScreen(
                     item = item,
                     rankNumber = index + 1,
                     category = item.categoryId?.let { categoriesById[it] },
+                    position = position,
                     isDragging = isDragging,
                     dragHandleModifier = dragHandleModifier,
                     onEdit = { onEditItem(item) },
@@ -218,9 +238,13 @@ fun PriorityQueueScreen(
 }
 
 @Composable
-private fun EditorialQueueHeader() {
+private fun EditorialQueueHeader(
+    useDynamicColor: Boolean,
+    onToggleDynamicColor: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
             .padding(top = 6.dp, bottom = 2.dp),
@@ -229,20 +253,58 @@ private fun EditorialQueueHeader() {
     ) {
         Text(
             text = "BuyList",
-            style = MaterialTheme.typography.displaySmall,
-            fontWeight = FontWeight.ExtraBold,
+            style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
         )
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            Text(
-                text = "Offline • Local",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Surface(
+                onClick = onToggleDynamicColor,
+                shape = CircleShape,
+                color = if (useDynamicColor) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = BuyListIcons.Palette,
+                        contentDescription = "Alternar tema dinâmico",
+                        tint = if (useDynamicColor) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = if (useDynamicColor) "Material You" else "Emerald",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (useDynamicColor) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Text(
+                    text = "Offline • Local",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
         }
     }
 }
@@ -254,11 +316,12 @@ private fun ExpressiveFinancialHeroCard(
     stockedRecurringCount: Int,
     hasActiveFilter: Boolean,
     onOpenStockTab: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val kindColors = LocalItemKindColors.current
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.primaryContainer,
     ) {
@@ -300,7 +363,6 @@ private fun ExpressiveFinancialHeroCard(
             Text(
                 text = formatPrice(summary.primaryBrlCents, "BRL"),
                 style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
 
@@ -401,7 +463,7 @@ private fun ExpressiveFinancialHeroCard(
                 Surface(
                     onClick = onOpenStockTab,
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -411,7 +473,7 @@ private fun ExpressiveFinancialHeroCard(
                         Icon(
                             imageVector = BuyListIcons.RecurringCycle,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
@@ -422,7 +484,7 @@ private fun ExpressiveFinancialHeroCard(
                             },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
                     }
                 }
@@ -431,6 +493,19 @@ private fun ExpressiveFinancialHeroCard(
     }
 }
 
+private data class KindFilterOption(
+    val kind: ItemKind?,
+    val label: String,
+)
+
+private val KIND_FILTER_OPTIONS = listOf(
+    KindFilterOption(kind = null, label = "Todos"),
+    KindFilterOption(kind = ItemKind.RECURRING, label = "Recorrentes"),
+    KindFilterOption(kind = ItemKind.NEED, label = "Necessidades"),
+    KindFilterOption(kind = ItemKind.WANT, label = "Supérfluos"),
+)
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ExpressiveFilterRails(
     selectedKind: ItemKind?,
@@ -438,32 +513,68 @@ private fun ExpressiveFilterRails(
     categories: List<Category>,
     onSelectKind: (ItemKind?) -> Unit,
     onSelectCategory: (Long?) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val kindColors = LocalItemKindColors.current
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Row 1: Semantic Kind Full-Pills
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item(key = "kind_all") {
-                ExpressiveFilterPill(
-                    label = "Todos",
-                    selected = selectedKind == null,
-                    onClick = { onSelectKind(null) },
-                )
-            }
-            items(
-                items = listOf(ItemKind.RECURRING, ItemKind.NEED, ItemKind.WANT),
-                key = { it.name },
-            ) { kind ->
-                val colors = kindColors.forKind(kind)
-                ExpressiveFilterPill(
-                    label = kind.pluralLabelPtBr(),
-                    selected = selectedKind == kind,
-                    selectedContainerColor = colors.container,
-                    selectedContentColor = colors.onContainer,
-                    selectedBorderColor = colors.accent.copy(alpha = 0.65f),
-                    onClick = { onSelectKind(if (selectedKind == kind) null else kind) },
-                )
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Row 1: Official Material 3 Expressive Connected ButtonGroup + ToggleButton
+        ButtonGroup(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        ) {
+            KIND_FILTER_OPTIONS.forEachIndexed { index, option ->
+                val isSelected = selectedKind == option.kind
+                val shapes = when (index) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    KIND_FILTER_OPTIONS.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                }
+                val checkedContainer = if (option.kind != null) {
+                    kindColors.forKind(option.kind).container
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                }
+                val checkedContent = if (option.kind != null) {
+                    kindColors.forKind(option.kind).onContainer
+                } else {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                }
+
+                ToggleButton(
+                    checked = isSelected,
+                    onCheckedChange = {
+                        val next = if (option.kind == null) {
+                            null
+                        } else if (selectedKind == option.kind) {
+                            null
+                        } else {
+                            option.kind
+                        }
+                        onSelectKind(next)
+                    },
+                    shapes = shapes,
+                    colors = ToggleButtonDefaults.toggleButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        checkedContainerColor = checkedContainer,
+                        checkedContentColor = checkedContent,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = option.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
 
@@ -511,24 +622,25 @@ private fun ExpressiveFilterRails(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ExpressiveFilterPill(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
-    selectedContainerColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primaryContainer,
-    selectedContentColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onPrimaryContainer,
-    selectedBorderColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+    selectedContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    selectedContentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    selectedBorderColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val container by animateColorAsState(
         targetValue = if (selected) selectedContainerColor else MaterialTheme.colorScheme.surfaceContainerLow,
-        animationSpec = ExpressiveMotion.effectsSpring(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "filterPillContainer",
     )
     val content by animateColorAsState(
         targetValue = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = ExpressiveMotion.effectsSpring(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "filterPillContent",
     )
 
@@ -604,7 +716,7 @@ private fun QueueEmptyState(
                 text = if (hasItemsInQueue) {
                     "Tente escolher outro tipo ou categoria para visualizar seus itens."
                 } else {
-                    "Compartilhe um link de qualquer loja ou toque em + Novo para montar sua fila."
+                    "Compartilhe um link de qualquer loja ou toque em + para montar sua fila."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
