@@ -1,6 +1,11 @@
 package com.buylist.app.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -113,6 +118,18 @@ fun ExpressiveFloatingBar(
                         }
                     },
                 )
+                FloatingNavDestination(
+                    label = "Ajustes",
+                    icon = BuyListIcons.Settings,
+                    count = 0,
+                    selected = activeTab == AppTab.SETTINGS,
+                    onClick = {
+                        if (activeTab != AppTab.SETTINGS) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectTab(AppTab.SETTINGS)
+                        }
+                    },
+                )
             },
         )
     }
@@ -164,9 +181,9 @@ private fun FloatingNavDestination(
                 role = Role.Tab,
                 onClick = onClick,
             )
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = if (selected) 14.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(
             imageVector = icon,
@@ -174,19 +191,25 @@ private fun FloatingNavDestination(
             tint = contentColor,
             modifier = Modifier.size(20.dp),
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = contentColor,
-            maxLines = 1,
-        )
+        AnimatedVisibility(
+            visible = selected,
+            enter = fadeIn() + expandHorizontally(),
+            exit = fadeOut() + shrinkHorizontally(),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = contentColor,
+                maxLines = 1,
+            )
+        }
         if (count > 0) {
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(badgeBgColor)
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

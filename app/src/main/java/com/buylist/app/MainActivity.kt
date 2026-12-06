@@ -24,6 +24,8 @@ class MainActivity : ComponentActivity() {
             BuyListAppRoot(
                 repository = app.repository,
                 sharedLinkHolder = app.sharedLinkHolder,
+                preferencesRepository = app.preferencesRepository,
+                updateManager = app.updateManager,
             )
         }
     }

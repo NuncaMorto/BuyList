@@ -18,13 +18,15 @@
 - `app/src/main/java/com/buylist/app/data/ffi/UniFfiCoreBridge.kt` — FFI wrapper + Layer 2 merge + share hints
 - `app/src/main/java/com/buylist/app/data/ffi/WebViewProductExtractor.kt` — off-screen WebView SPA fallback
 - `app/src/main/java/com/buylist/app/data/repository/OfflineBuyListRepository.kt` — Room SSOT repository
-- `app/src/main/java/com/buylist/app/data/local/` — `BuyListDatabase`, DAOs, entities, mappers
+- `app/src/main/java/com/buylist/app/data/local/` — `BuyListDatabase` (v2 + `MIGRATION_1_2`), DAOs, entities, mappers
+- `app/src/main/java/com/buylist/app/data/preferences/AppPreferencesRepository.kt` — persisted theme mode (`STATIC_EMERALD`/`SYSTEM_DYNAMIC`) & `hideQueueTotal`
+- `app/src/main/java/com/buylist/app/data/update/` — `GitHubAppUpdateManager`, `UpdateInstallReceiver` (`PackageInstaller.Session` + SHA-256 verification)
 - `app/src/main/java/com/buylist/app/share/ShareIntentParser.kt` — `ACTION_SEND` URL + title/price hints
 
 ### Android UI (`app/.../ui/`)
 - `app/src/main/java/com/buylist/app/MainActivity.kt` & `ui/BuyListAppRoot.kt` — entry & navigation shell
 - `app/src/main/java/com/buylist/app/ui/MainViewModel.kt` — UI state, drag-and-drop reorder, preview fetch
-- `app/src/main/java/com/buylist/app/ui/screens/PriorityQueueScreen.kt` & `RecurringStockScreen.kt`
+- `app/src/main/java/com/buylist/app/ui/screens/PriorityQueueScreen.kt`, `RecurringStockScreen.kt` & `SettingsScreen.kt`
 - `app/src/main/java/com/buylist/app/ui/components/` — `AddEditItemSheet.kt`, `BuyItemCard.kt`, `ExpressiveFloatingBar.kt`
 - `app/src/main/java/com/buylist/app/ui/theme/BuyListTheme.kt` — M3 Expressive theme, Emerald palette, `MaterialShapes`
 

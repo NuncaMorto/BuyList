@@ -1,5 +1,6 @@
 package com.buylist.app.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -33,6 +34,8 @@ data class BuyItemEntity(
     val imageUrl: String?,
     val priceCents: Long?,
     val currency: String = "BRL",
+    @ColumnInfo(defaultValue = "1")
+    val quantity: Int = 1,
     val kind: ItemKind,
     val categoryId: Long?,
     val priorityRank: Int,

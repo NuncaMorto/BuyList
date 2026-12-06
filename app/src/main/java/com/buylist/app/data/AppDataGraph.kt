@@ -6,8 +6,12 @@ import com.buylist.app.data.ffi.CoreBridge
 import com.buylist.app.data.ffi.UniFfiCoreBridge
 import com.buylist.app.data.ffi.WebViewProductExtractor
 import com.buylist.app.data.local.BuyListDatabase
+import com.buylist.app.data.preferences.AppPreferencesRepository
+import com.buylist.app.data.preferences.SharedPreferencesAppPreferencesRepository
 import com.buylist.app.data.repository.OfflineBuyListRepository
 import com.buylist.app.data.repository.TransactionRunner
+import com.buylist.app.data.update.AppUpdateManager
+import com.buylist.app.data.update.GitHubAppUpdateManager
 import com.buylist.app.domain.BuyListRepository
 
 object AppDataGraph {
@@ -19,6 +23,12 @@ object AppDataGraph {
 
     @Volatile
     private var repository: BuyListRepository? = null
+
+    @Volatile
+    private var preferencesRepository: AppPreferencesRepository? = null
+
+    @Volatile
+    private var updateManager: AppUpdateManager? = null
 
     fun provideDatabase(context: Context): BuyListDatabase =
         database ?: synchronized(this) {
@@ -47,5 +57,17 @@ object AppDataGraph {
                     },
                 ).also { repository = it }
             }
+        }
+
+    fun providePreferencesRepository(context: Context): AppPreferencesRepository =
+        preferencesRepository ?: synchronized(this) {
+            preferencesRepository ?: SharedPreferencesAppPreferencesRepository(context.applicationContext)
+                .also { preferencesRepository = it }
+        }
+
+    fun provideUpdateManager(context: Context): AppUpdateManager =
+        updateManager ?: synchronized(this) {
+            updateManager ?: GitHubAppUpdateManager(context.applicationContext)
+                .also { updateManager = it }
         }
 }

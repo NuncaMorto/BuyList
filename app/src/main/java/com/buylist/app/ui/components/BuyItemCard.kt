@@ -271,6 +271,22 @@ fun BuyItemCard(
                             }
                         }
 
+                        if (item.quantity > 1) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                Text(
+                                    text = "×${item.quantity}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+
                         if (item.storeName.isNotBlank()) {
                             Surface(
                                 shape = CircleShape,
@@ -314,18 +330,30 @@ fun BuyItemCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = formatPrice(item.priceCents, item.currency),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = if (item.priceCents != null) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
+                val safeQuantity = item.quantity.coerceAtLeast(1)
+                val lineTotalCents = item.priceCents?.let { it * safeQuantity }
+                Column(modifier = Modifier.weight(1f, fill = false)) {
+                    Text(
+                        text = formatPrice(lineTotalCents, item.currency),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = if (lineTotalCents != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (safeQuantity > 1 && item.priceCents != null) {
+                        Text(
+                            text = "$safeQuantity × ${formatPrice(item.priceCents, item.currency)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

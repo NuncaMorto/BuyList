@@ -20,4 +20,10 @@ interface CategoryDao {
 
     @Upsert
     suspend fun upsert(category: CategoryEntity): Long
+
+    @Query("SELECT MAX(sortOrder) FROM categories")
+    suspend fun getMaxSortOrder(): Int?
+
+    @Query("DELETE FROM categories WHERE id = :categoryId")
+    suspend fun deleteById(categoryId: Long)
 }

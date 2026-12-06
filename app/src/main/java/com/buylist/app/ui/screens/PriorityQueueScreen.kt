@@ -1,11 +1,11 @@
 package com.buylist.app.ui.screens
 
-import android.os.Build
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,22 +26,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ButtonGroup
-import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -59,6 +55,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.buylist.app.model.BuyItem
@@ -78,8 +75,7 @@ import com.buylist.app.ui.util.pluralLabelPtBr
 fun PriorityQueueScreen(
     uiState: MainUiState,
     listState: LazyListState,
-    useDynamicColor: Boolean,
-    onToggleDynamicColor: () -> Unit,
+    onToggleHideQueueTotal: () -> Unit,
     onSelectKind: (ItemKind?) -> Unit,
     onSelectCategory: (Long?) -> Unit,
     onClearFilters: () -> Unit,
@@ -116,8 +112,6 @@ fun PriorityQueueScreen(
     ) {
         item(key = "editorial_header") {
             EditorialQueueHeader(
-                useDynamicColor = useDynamicColor,
-                onToggleDynamicColor = onToggleDynamicColor,
                 modifier = Modifier.padding(bottom = 10.dp),
             )
         }
@@ -127,18 +121,22 @@ fun PriorityQueueScreen(
                 summary = uiState.financialSummary,
                 stockedRecurringCount = uiState.boughtRecurringItems.size,
                 hasActiveFilter = uiState.hasActiveFilter,
+                hideQueueTotal = uiState.hideQueueTotal,
+                onToggleHideQueueTotal = onToggleHideQueueTotal,
                 onOpenStockTab = onOpenStockTab,
                 modifier = Modifier.padding(bottom = 10.dp),
             )
         }
 
-        item(key = "filter_rails") {
-            ExpressiveFilterRails(
+        item(key = "filter_selectors") {
+            CompactFilterSelectors(
                 selectedKind = uiState.selectedKind,
                 selectedCategoryId = uiState.selectedCategoryId,
                 categories = uiState.categories,
+                hasActiveFilter = uiState.hasActiveFilter,
                 onSelectKind = onSelectKind,
                 onSelectCategory = onSelectCategory,
+                onClearFilters = onClearFilters,
                 modifier = Modifier.padding(bottom = 10.dp),
             )
         }
@@ -239,8 +237,6 @@ fun PriorityQueueScreen(
 
 @Composable
 private fun EditorialQueueHeader(
-    useDynamicColor: Boolean,
-    onToggleDynamicColor: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -256,56 +252,6 @@ private fun EditorialQueueHeader(
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
         )
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Surface(
-                onClick = onToggleDynamicColor,
-                shape = CircleShape,
-                color = if (useDynamicColor) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = BuyListIcons.Palette,
-                        contentDescription = "Alternar tema dinâmico",
-                        tint = if (useDynamicColor) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        text = if (useDynamicColor) "Material You" else "Emerald",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (useDynamicColor) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-            }
-        } else {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ) {
-                Text(
-                    text = "Offline • Local",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
-        }
     }
 }
 
@@ -315,6 +261,8 @@ private fun ExpressiveFinancialHeroCard(
     summary: QueueFinancialSummary,
     stockedRecurringCount: Int,
     hasActiveFilter: Boolean,
+    hideQueueTotal: Boolean,
+    onToggleHideQueueTotal: () -> Unit,
     onOpenStockTab: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -336,11 +284,35 @@ private fun ExpressiveFinancialHeroCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = if (hasActiveFilter) "Subtotal filtrado" else "Subtotal da fila",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = if (hasActiveFilter) "Subtotal filtrado" else "Subtotal da fila",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                    )
+                    IconButton(
+                        onClick = onToggleHideQueueTotal,
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (hideQueueTotal) {
+                                BuyListIcons.VisibilityOff
+                            } else {
+                                BuyListIcons.Visibility
+                            },
+                            contentDescription = if (hideQueueTotal) {
+                                "Mostrar valor total da fila"
+                            } else {
+                                "Esconder valor total da fila"
+                            },
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
@@ -360,11 +332,16 @@ private fun ExpressiveFinancialHeroCard(
                 }
             }
 
-            Text(
-                text = formatPrice(summary.primaryBrlCents, "BRL"),
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
+            AnimatedContent(
+                targetState = hideQueueTotal,
+                label = "queueTotalVisibility",
+            ) { hidden ->
+                Text(
+                    text = if (hidden) "R$ •••••" else formatPrice(summary.primaryBrlCents, "BRL"),
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
 
             // Secondary foreign currency pills
             if (summary.foreignTotals.isNotEmpty()) {
@@ -378,7 +355,11 @@ private fun ExpressiveFinancialHeroCard(
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.62f),
                         ) {
                             Text(
-                                text = "+ ${formatPrice(foreign.totalCents, foreign.currency)}",
+                                text = if (hideQueueTotal) {
+                                    "+ ${foreign.currency} ••••"
+                                } else {
+                                    "+ ${formatPrice(foreign.totalCents, foreign.currency)}"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -507,114 +488,231 @@ private val KIND_FILTER_OPTIONS = listOf(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ExpressiveFilterRails(
+private fun CompactFilterSelectors(
     selectedKind: ItemKind?,
     selectedCategoryId: Long?,
     categories: List<Category>,
+    hasActiveFilter: Boolean,
     onSelectKind: (ItemKind?) -> Unit,
     onSelectCategory: (Long?) -> Unit,
+    onClearFilters: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val kindColors = LocalItemKindColors.current
+    var kindMenuExpanded by remember { mutableStateOf(false) }
+    var categoryMenuExpanded by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    val selectedKindOption = KIND_FILTER_OPTIONS.firstOrNull { it.kind == selectedKind }
+        ?: KIND_FILTER_OPTIONS.first()
+    val selectedCategory = categories.firstOrNull { it.id == selectedCategoryId }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Row 1: Official Material 3 Expressive Connected ButtonGroup + ToggleButton
-        ButtonGroup(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-        ) {
-            KIND_FILTER_OPTIONS.forEachIndexed { index, option ->
-                val isSelected = selectedKind == option.kind
-                val shapes = when (index) {
-                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    KIND_FILTER_OPTIONS.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                }
-                val checkedContainer = if (option.kind != null) {
-                    kindColors.forKind(option.kind).container
+        // Selector 1: Kind dropdown
+        Box(modifier = Modifier.weight(1f)) {
+            val isKindActive = selectedKind != null
+            val kindContainer by animateColorAsState(
+                targetValue = if (selectedKind != null) {
+                    kindColors.forKind(selectedKind).container
                 } else {
-                    MaterialTheme.colorScheme.primaryContainer
-                }
-                val checkedContent = if (option.kind != null) {
-                    kindColors.forKind(option.kind).onContainer
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                label = "kindSelectorContainer",
+            )
+            val kindContent by animateColorAsState(
+                targetValue = if (selectedKind != null) {
+                    kindColors.forKind(selectedKind).onContainer
                 } else {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                }
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                label = "kindSelectorContent",
+            )
 
-                ToggleButton(
-                    checked = isSelected,
-                    onCheckedChange = {
-                        val next = if (option.kind == null) {
-                            null
-                        } else if (selectedKind == option.kind) {
-                            null
+            FilterSelectorButton(
+                label = if (isKindActive) selectedKindOption.label else "Tipo: Todos",
+                selected = isKindActive,
+                containerColor = kindContainer,
+                contentColor = kindContent,
+                borderColor = if (selectedKind != null) {
+                    kindColors.forKind(selectedKind).accent.copy(alpha = 0.5f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                },
+                onClick = { kindMenuExpanded = true },
+            )
+
+            DropdownMenu(
+                expanded = kindMenuExpanded,
+                onDismissRequest = { kindMenuExpanded = false },
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                KIND_FILTER_OPTIONS.forEach { option ->
+                    val isSelected = selectedKind == option.kind
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = option.label,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        },
+                        trailingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = BuyListIcons.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         } else {
-                            option.kind
-                        }
-                        onSelectKind(next)
-                    },
-                    shapes = shapes,
-                    colors = ToggleButtonDefaults.toggleButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        checkedContainerColor = checkedContainer,
-                        checkedContentColor = checkedContent,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = option.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
+                            null
+                        },
+                        onClick = {
+                            kindMenuExpanded = false
+                            onSelectKind(option.kind)
+                        },
                     )
                 }
             }
         }
 
-        // Row 2: Category Full-Pills with real vector icons
-        if (categories.isNotEmpty()) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item(key = "category_all") {
-                    ExpressiveFilterPill(
-                        label = "Todas",
-                        selected = selectedCategoryId == null,
-                        onClick = { onSelectCategory(null) },
+        // Selector 2: Category dropdown
+        Box(modifier = Modifier.weight(1f)) {
+            val isCategoryActive = selectedCategory != null
+            val categoryContainer by animateColorAsState(
+                targetValue = if (isCategoryActive) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                label = "categorySelectorContainer",
+            )
+            val categoryContent by animateColorAsState(
+                targetValue = if (isCategoryActive) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                label = "categorySelectorContent",
+            )
+
+            FilterSelectorButton(
+                label = selectedCategory?.name ?: "Categoria",
+                selected = isCategoryActive,
+                containerColor = categoryContainer,
+                contentColor = categoryContent,
+                borderColor = if (isCategoryActive) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                },
+                leadingIcon = {
+                    val iconVector = if (selectedCategory != null) {
+                        BuyListIcons.categoryIconFor(selectedCategory.iconName)
+                    } else {
+                        BuyListIcons.Tag
+                    }
+                    Icon(
+                        imageVector = iconVector,
+                        contentDescription = null,
+                        tint = categoryContent,
+                        modifier = Modifier.size(16.dp),
                     )
-                }
-                items(
-                    items = categories,
-                    key = { it.id },
-                ) { category ->
-                    val selected = selectedCategoryId == category.id
+                },
+                onClick = { categoryMenuExpanded = true },
+            )
+
+            DropdownMenu(
+                expanded = categoryMenuExpanded,
+                onDismissRequest = { categoryMenuExpanded = false },
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "Todas as categorias",
+                            fontWeight = if (selectedCategoryId == null) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    },
+                    trailingIcon = if (selectedCategoryId == null) {
+                        {
+                            Icon(
+                                imageVector = BuyListIcons.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        categoryMenuExpanded = false
+                        onSelectCategory(null)
+                    },
+                )
+                categories.forEach { category ->
+                    val isSelected = selectedCategoryId == category.id
                     val accentColor = parseCategoryColor(
                         colorHex = category.colorHex,
                         fallback = MaterialTheme.colorScheme.secondary,
                     )
-                    ExpressiveFilterPill(
-                        label = category.name,
-                        selected = selected,
+                    DropdownMenuItem(
                         leadingIcon = {
                             Icon(
                                 imageVector = BuyListIcons.categoryIconFor(category.iconName),
                                 contentDescription = null,
-                                tint = if (selected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    accentColor
-                                },
-                                modifier = Modifier.size(16.dp),
+                                tint = accentColor,
+                                modifier = Modifier.size(18.dp),
                             )
                         },
-                        onClick = {
-                            onSelectCategory(if (selected) null else category.id)
+                        text = {
+                            Text(
+                                text = category.name,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            )
                         },
+                        trailingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = BuyListIcons.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            categoryMenuExpanded = false
+                            onSelectCategory(category.id)
+                        },
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = hasActiveFilter) {
+            Surface(
+                onClick = onClearFilters,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = BuyListIcons.Close,
+                        contentDescription = "Limpar filtros",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -622,51 +720,52 @@ private fun ExpressiveFilterRails(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ExpressiveFilterPill(
+private fun FilterSelectorButton(
     label: String,
     selected: Boolean,
+    containerColor: Color,
+    contentColor: Color,
+    borderColor: Color,
     onClick: () -> Unit,
-    selectedContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
-    selectedContentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
-    selectedBorderColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
-    val container by animateColorAsState(
-        targetValue = if (selected) selectedContainerColor else MaterialTheme.colorScheme.surfaceContainerLow,
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "filterPillContainer",
-    )
-    val content by animateColorAsState(
-        targetValue = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "filterPillContent",
-    )
-
     Surface(
         onClick = onClick,
-        shape = CircleShape,
-        color = container,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) selectedBorderColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-        ),
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            if (leadingIcon != null) {
-                leadingIcon()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                if (leadingIcon != null) {
+                    leadingIcon()
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = content,
-                maxLines = 1,
+            Icon(
+                imageVector = BuyListIcons.ExpandMore,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp),
             )
         }
     }

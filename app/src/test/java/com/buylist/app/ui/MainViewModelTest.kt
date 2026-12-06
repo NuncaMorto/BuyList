@@ -1,5 +1,7 @@
 package com.buylist.app.ui
 
+import com.buylist.app.data.preferences.ColorSchemeMode
+import com.buylist.app.data.preferences.InMemoryAppPreferencesRepository
 import com.buylist.app.domain.BuyListRepository
 import com.buylist.app.domain.SharedLinkHolder
 import com.buylist.app.model.BuyItem
@@ -88,6 +90,81 @@ class MainViewModelTest {
         assertEquals(42000L, viewModel.uiState.value.filteredSubtotalCents)
         assertEquals(1, viewModel.uiState.value.pricedItemCount)
         assertEquals(2, viewModel.uiState.value.totalVisibleCount)
+    }
+
+    @Test
+    fun quantityMultipliesSubtotalAndPersistsViaSheet() = runTest {
+        val repo = FakeBuyListRepository(
+            initialItems = listOf(
+                sampleItem(id = 1L, title = "Lâmpada", priceCents = 2500L, kind = ItemKind.NEED, rank = 0).copy(quantity = 3),
+                sampleItem(id = 2L, title = "Cabo", priceCents = 1000L, currency = "USD", kind = ItemKind.WANT, rank = 1).copy(quantity = 2),
+            ),
+        )
+        val viewModel = MainViewModel(repo, SharedLinkHolder())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+        advanceUntilIdle()
+
+        assertEquals(7500L, viewModel.uiState.value.financialSummary.primaryBrlCents)
+        assertEquals(2000L, viewModel.uiState.value.financialSummary.foreignTotals.single().totalCents)
+
+        viewModel.openAddSheet()
+        viewModel.onSheetTitleChanged("Filtro de Café")
+        viewModel.onSheetPriceInputChanged("12,50")
+        viewModel.onSheetQuantityChanged(4)
+        viewModel.saveSheetItem()
+        advanceUntilIdle()
+
+        val saved = viewModel.uiState.value.visibleQueueItems.first { it.title == "Filtro de Café" }
+        assertEquals(4, saved.quantity)
+        assertEquals(12500L, viewModel.uiState.value.financialSummary.primaryBrlCents)
+    }
+
+    @Test
+    fun themeModeAndHideQueueTotalPersistInPreferences() = runTest {
+        val repo = FakeBuyListRepository()
+        val prefs = InMemoryAppPreferencesRepository()
+        val viewModel = MainViewModel(repo, SharedLinkHolder(), preferencesRepository = prefs)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+        advanceUntilIdle()
+
+        assertEquals(ColorSchemeMode.STATIC_EMERALD, viewModel.uiState.value.colorSchemeMode)
+        assertFalse(viewModel.uiState.value.hideQueueTotal)
+
+        viewModel.setColorSchemeMode(ColorSchemeMode.SYSTEM_DYNAMIC)
+        viewModel.toggleHideQueueTotal()
+        advanceUntilIdle()
+
+        assertEquals(ColorSchemeMode.SYSTEM_DYNAMIC, viewModel.uiState.value.colorSchemeMode)
+        assertTrue(viewModel.uiState.value.hideQueueTotal)
+        assertEquals(ColorSchemeMode.SYSTEM_DYNAMIC, prefs.preferences.value.colorSchemeMode)
+        assertTrue(prefs.preferences.value.hideQueueTotal)
+    }
+
+    @Test
+    fun customCategoryCreateAndDeleteUpdatesCategoriesAndClearsSelectedFilter() = runTest {
+        val repo = FakeBuyListRepository(
+            initialCategories = listOf(
+                Category(id = 1L, name = "Mercado", iconName = "shopping_cart", colorHex = "#2E7D32"),
+            ),
+        )
+        val viewModel = MainViewModel(repo, SharedLinkHolder())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+        advanceUntilIdle()
+
+        viewModel.createCategory(name = "Pets", iconName = "pets", colorHex = "#EF6C00")
+        advanceUntilIdle()
+
+        val pets = viewModel.uiState.value.categories.firstOrNull { it.name == "Pets" }
+        assertNotNull(pets)
+
+        viewModel.selectCategoryFilter(pets!!.id)
+        advanceUntilIdle()
+        assertEquals(pets.id, viewModel.uiState.value.selectedCategoryId)
+
+        viewModel.deleteCategory(pets)
+        advanceUntilIdle()
+        assertNull(viewModel.uiState.value.selectedCategoryId)
+        assertTrue(viewModel.uiState.value.categories.none { it.id == pets.id })
     }
 
     @Test
@@ -532,6 +609,30 @@ private class FakeBuyListRepository(
 
     override suspend fun ensureDefaultsAndRefreshDueItems(nowEpochMs: Long): Int = refreshedDueCountToReturn
 
+    override suspend fun createCategory(name: String, iconName: String, colorHex: String): Long {
+        val current = categoriesFlow.value.toMutableList()
+        val id = (current.maxOfOrNull { it.id } ?: 0L) + 1L
+        val nextSortOrder = (current.maxOfOrNull { it.sortOrder } ?: -1) + 1
+        current.add(
+            Category(
+                id = id,
+                name = name.trim(),
+                iconName = iconName,
+                colorHex = colorHex,
+                sortOrder = nextSortOrder,
+            ),
+        )
+        categoriesFlow.value = current
+        return id
+    }
+
+    override suspend fun deleteCategory(categoryId: Long) {
+        categoriesFlow.value = categoriesFlow.value.filterNot { it.id == categoryId }
+        itemsFlow.value = itemsFlow.value.map { item ->
+            if (item.categoryId == categoryId) item.copy(categoryId = null) else item
+        }
+    }
+
     override suspend fun saveItem(draft: BuyItemDraft, nowEpochMs: Long): Long {
         val current = itemsFlow.value.toMutableList()
         val existingIdx = draft.id?.let { id -> current.indexOfFirst { it.id == id } } ?: -1
@@ -544,6 +645,7 @@ private class FakeBuyListRepository(
                 imageUrl = draft.imageUrl,
                 priceCents = draft.priceCents,
                 currency = draft.currency,
+                quantity = draft.quantity.coerceIn(1, 999),
                 kind = draft.kind,
                 categoryId = draft.categoryId,
                 recurrenceMode = draft.recurrenceMode,
@@ -565,6 +667,7 @@ private class FakeBuyListRepository(
                     imageUrl = draft.imageUrl,
                     priceCents = draft.priceCents,
                     currency = draft.currency,
+                    quantity = draft.quantity.coerceIn(1, 999),
                     kind = draft.kind,
                     categoryId = draft.categoryId,
                     priorityRank = maxRank + 1,

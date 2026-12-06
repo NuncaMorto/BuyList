@@ -44,7 +44,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -58,7 +60,9 @@ import com.buylist.app.ui.theme.BuyListIcons
 import com.buylist.app.ui.theme.ItemKindShapeBadge
 import com.buylist.app.ui.theme.LocalItemKindColors
 import com.buylist.app.ui.theme.parseCategoryColor
+import com.buylist.app.ui.util.formatPrice
 import com.buylist.app.ui.util.labelPtBr
+import com.buylist.app.ui.util.parsePriceInputToCents
 
 private val INTERVAL_PRESETS = listOf(15, 30, 60, 90)
 
@@ -74,6 +78,7 @@ fun AddEditItemSheet(
     onStoreNameChanged: (String) -> Unit,
     onPriceChanged: (String) -> Unit,
     onCurrencyChanged: (String) -> Unit,
+    onQuantityChanged: (Int) -> Unit,
     onKindChanged: (ItemKind) -> Unit,
     onCategoryChanged: (Long?) -> Unit,
     onRecurrenceModeChanged: (RecurrenceMode) -> Unit,
@@ -84,6 +89,7 @@ fun AddEditItemSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val clipboardManager = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
     val kindColors = LocalItemKindColors.current
     var confirmDelete by remember(state.editingItemId) { mutableStateOf(false) }
 
@@ -391,6 +397,83 @@ fun AddEditItemSheet(
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     color = fg,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Quantity stepper + live line total preview
+                val parsedUnitPrice = remember(state.priceInput) {
+                    parsePriceInputToCents(state.priceInput)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Quantidade",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (state.quantity > 1 && parsedUnitPrice != null) {
+                            Text(
+                                text = "Total: ${formatPrice(parsedUnitPrice * state.quantity, state.currency)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (state.quantity > 1) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onQuantityChanged(state.quantity - 1)
+                                    }
+                                },
+                                enabled = state.quantity > 1,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = BuyListIcons.Remove,
+                                    contentDescription = "Diminuir quantidade",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Text(
+                                text = state.quantity.toString(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                            )
+                            IconButton(
+                                onClick = {
+                                    if (state.quantity < 999) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onQuantityChanged(state.quantity + 1)
+                                    }
+                                },
+                                enabled = state.quantity < 999,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = BuyListIcons.Add,
+                                    contentDescription = "Aumentar quantidade",
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }

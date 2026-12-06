@@ -13,6 +13,8 @@ interface BuyListRepository {
     fun observeCategories(): Flow<List<Category>>
 
     suspend fun ensureDefaultsAndRefreshDueItems(nowEpochMs: Long = System.currentTimeMillis()): Int
+    suspend fun createCategory(name: String, iconName: String, colorHex: String): Long
+    suspend fun deleteCategory(categoryId: Long)
     suspend fun saveItem(draft: BuyItemDraft, nowEpochMs: Long = System.currentTimeMillis()): Long
     suspend fun deleteItem(itemId: Long)
     suspend fun updatePriorityOrder(orderedItemIds: List<Long>)

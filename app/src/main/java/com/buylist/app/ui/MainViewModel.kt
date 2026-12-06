@@ -3,6 +3,12 @@ package com.buylist.app.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.buylist.app.data.preferences.AppPreferencesRepository
+import com.buylist.app.data.preferences.ColorSchemeMode
+import com.buylist.app.data.preferences.InMemoryAppPreferencesRepository
+import com.buylist.app.data.update.AppReleaseInfo
+import com.buylist.app.data.update.AppUpdateManager
+import com.buylist.app.data.update.NoOpAppUpdateManager
 import com.buylist.app.domain.BuyListRepository
 import com.buylist.app.domain.SharedLinkHolder
 import com.buylist.app.model.BuyItem
@@ -46,6 +52,8 @@ private data class FilterAndUiControls(
 class MainViewModel(
     private val repository: BuyListRepository,
     private val sharedLinkHolder: SharedLinkHolder,
+    private val preferencesRepository: AppPreferencesRepository = InMemoryAppPreferencesRepository(),
+    private val updateManager: AppUpdateManager = NoOpAppUpdateManager(),
 ) : ViewModel() {
 
     private val controls = MutableStateFlow(FilterAndUiControls())
@@ -76,7 +84,9 @@ class MainViewModel(
         repoStreams,
         controls,
         optimisticFullOrderIds,
-    ) { repo, ui, optimisticIds ->
+        preferencesRepository.preferences,
+        updateManager.state,
+    ) { repo, ui, optimisticIds, prefs, updateState ->
         val orderedQueue = if (optimisticIds != null) {
             val byId = repo.queue.associateBy { it.id }
             val optimisticSet = optimisticIds.toHashSet()
@@ -108,11 +118,15 @@ class MainViewModel(
             categories = repo.categories,
             financialSummary = financialSummary,
             sheetState = ui.sheetState,
+            colorSchemeMode = prefs.colorSchemeMode,
+            hideQueueTotal = prefs.hideQueueTotal,
+            updateState = updateState,
+            currentAppVersion = updateManager.currentVersionName,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = MainUiState(),
+        initialValue = MainUiState(currentAppVersion = updateManager.currentVersionName),
     )
 
     init {
@@ -162,6 +176,81 @@ class MainViewModel(
 
     fun clearFilters() {
         controls.update { it.copy(selectedKind = null, selectedCategoryId = null) }
+    }
+
+    fun setColorSchemeMode(mode: ColorSchemeMode) {
+        preferencesRepository.setColorSchemeMode(mode)
+    }
+
+    fun toggleHideQueueTotal() {
+        val currentlyHidden = preferencesRepository.preferences.value.hideQueueTotal
+        preferencesRepository.setHideQueueTotal(!currentlyHidden)
+    }
+
+    fun createCategory(name: String, iconName: String, colorHex: String) {
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty()) {
+            emitSnackbar("Informe um nome para a categoria.")
+            return
+        }
+        val duplicate = uiState.value.categories.any { it.name.equals(trimmedName, ignoreCase = true) }
+        if (duplicate) {
+            emitSnackbar("Já existe uma categoria com esse nome.")
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                repository.createCategory(
+                    name = trimmedName,
+                    iconName = iconName,
+                    colorHex = colorHex,
+                )
+            }.onSuccess {
+                emitSnackbar("Categoria \"$trimmedName\" adicionada!")
+            }.onFailure {
+                emitSnackbar("Não foi possível criar a categoria.")
+            }
+        }
+    }
+
+    fun deleteCategory(category: Category) {
+        viewModelScope.launch {
+            runCatching {
+                repository.deleteCategory(category.id)
+            }.onSuccess {
+                controls.update { current ->
+                    val nextSelected = if (current.selectedCategoryId == category.id) null else current.selectedCategoryId
+                    val nextSheet = current.sheetState?.let { sheet ->
+                        if (sheet.categoryId == category.id) sheet.copy(categoryId = null) else sheet
+                    }
+                    current.copy(
+                        selectedCategoryId = nextSelected,
+                        sheetState = nextSheet,
+                    )
+                }
+                emitSnackbar("Categoria \"${category.name}\" removida.")
+            }.onFailure {
+                emitSnackbar("Não foi possível remover a categoria.")
+            }
+        }
+    }
+
+    fun checkForAppUpdates() {
+        viewModelScope.launch {
+            updateManager.checkForUpdates()
+        }
+    }
+
+    fun startAppUpdateDownload(release: AppReleaseInfo) {
+        viewModelScope.launch {
+            updateManager.downloadAndInstall(release)
+        }
+    }
+
+    fun resumePendingAppInstall() {
+        viewModelScope.launch {
+            updateManager.resumePendingInstallIfPermitted()
+        }
     }
 
     fun onMoveQueueItem(fromIndex: Int, toIndex: Int) {
@@ -253,6 +342,7 @@ class MainViewModel(
                     imageUrl = item.imageUrl,
                     priceInput = formatPriceInputFromCents(item.priceCents),
                     currency = item.currency.ifBlank { "BRL" },
+                    quantity = item.quantity.coerceAtLeast(1),
                     kind = item.kind,
                     categoryId = item.categoryId,
                     recurrenceMode = if (item.kind == ItemKind.RECURRING && item.recurrenceMode == RecurrenceMode.NONE) {
@@ -316,6 +406,11 @@ class MainViewModel(
 
     fun onSheetCurrencyChanged(currency: String) {
         updateSheet { it.copy(currency = currency) }
+    }
+
+    fun onSheetQuantityChanged(quantity: Int) {
+        val clamped = quantity.coerceIn(1, 999)
+        updateSheet { it.copy(quantity = clamped, errorMessage = null) }
     }
 
     fun onSheetKindChanged(kind: ItemKind) {
@@ -400,6 +495,7 @@ class MainViewModel(
             imageUrl = sheet.imageUrl?.trim()?.takeIf { it.isNotEmpty() },
             priceCents = parsedPriceCents,
             currency = sheet.currency.ifBlank { "BRL" },
+            quantity = sheet.quantity.coerceIn(1, 999),
             kind = sheet.kind,
             categoryId = sheet.categoryId,
             recurrenceMode = finalRecurrenceMode,
@@ -609,16 +705,17 @@ class MainViewModel(
             val cents = item.priceCents
             if (cents != null) {
                 pricedCount++
+                val lineTotalCents = cents * item.quantity.coerceAtLeast(1)
                 val normalizedCurrency = item.currency.trim().uppercase(Locale.ROOT).ifEmpty { "BRL" }
                 if (normalizedCurrency == "BRL") {
-                    primaryBrlCents += cents
-                    kindBrlCents[kindIdx] += cents
+                    primaryBrlCents += lineTotalCents
+                    kindBrlCents[kindIdx] += lineTotalCents
                 } else {
                     val existing = foreignTotalsMap[normalizedCurrency]
                     foreignTotalsMap[normalizedCurrency] = if (existing == null) {
-                        cents to 1
+                        lineTotalCents to 1
                     } else {
-                        (existing.first + cents) to (existing.second + 1)
+                        (existing.first + lineTotalCents) to (existing.second + 1)
                     }
                 }
             }
@@ -673,6 +770,8 @@ class MainViewModel(
         fun factory(
             repository: BuyListRepository,
             sharedLinkHolder: SharedLinkHolder,
+            preferencesRepository: AppPreferencesRepository = InMemoryAppPreferencesRepository(),
+            updateManager: AppUpdateManager = NoOpAppUpdateManager(),
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -682,6 +781,8 @@ class MainViewModel(
                 return MainViewModel(
                     repository = repository,
                     sharedLinkHolder = sharedLinkHolder,
+                    preferencesRepository = preferencesRepository,
+                    updateManager = updateManager,
                 ) as T
             }
         }

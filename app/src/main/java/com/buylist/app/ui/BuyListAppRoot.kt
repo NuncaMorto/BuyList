@@ -24,21 +24,23 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.buylist.app.data.preferences.AppPreferencesRepository
+import com.buylist.app.data.preferences.ColorSchemeMode
+import com.buylist.app.data.update.AppUpdateManager
 import com.buylist.app.domain.BuyListRepository
 import com.buylist.app.domain.SharedLinkHolder
 import com.buylist.app.ui.components.AddEditItemSheet
 import com.buylist.app.ui.components.ExpressiveFloatingBar
 import com.buylist.app.ui.screens.PriorityQueueScreen
 import com.buylist.app.ui.screens.RecurringStockScreen
+import com.buylist.app.ui.screens.SettingsScreen
 import com.buylist.app.ui.state.AppTab
 import com.buylist.app.ui.state.UiEffect
 import com.buylist.app.ui.theme.BuyListTheme
@@ -48,24 +50,30 @@ import com.buylist.app.ui.theme.BuyListTheme
 fun BuyListAppRoot(
     repository: BuyListRepository,
     sharedLinkHolder: SharedLinkHolder,
+    preferencesRepository: AppPreferencesRepository,
+    updateManager: AppUpdateManager,
 ) {
-    var useDynamicColor by rememberSaveable { mutableStateOf(false) }
+    val viewModel: MainViewModel = viewModel(
+        factory = MainViewModel.factory(
+            repository = repository,
+            sharedLinkHolder = sharedLinkHolder,
+            preferencesRepository = preferencesRepository,
+            updateManager = updateManager,
+        ),
+    )
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val useDynamicColor = uiState.colorSchemeMode == ColorSchemeMode.SYSTEM_DYNAMIC
 
     BuyListTheme(dynamicColor = useDynamicColor) {
-        val viewModel: MainViewModel = viewModel(
-            factory = MainViewModel.factory(
-                repository = repository,
-                sharedLinkHolder = sharedLinkHolder,
-            ),
-        )
-        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
         val snackbarHostState = remember { SnackbarHostState() }
 
         val queueListState = rememberLazyListState()
         val stockListState = rememberLazyListState()
+        val settingsListState = rememberLazyListState()
         val activeListState = when (uiState.activeTab) {
             AppTab.QUEUE -> queueListState
             AppTab.STOCK_AND_HISTORY -> stockListState
+            AppTab.SETTINGS -> settingsListState
         }
         val toolbarExpanded by rememberIsScrollingUpOrAtTop(activeListState)
 
@@ -119,8 +127,7 @@ fun BuyListAppRoot(
                         PriorityQueueScreen(
                             uiState = uiState,
                             listState = queueListState,
-                            useDynamicColor = useDynamicColor,
-                            onToggleDynamicColor = { useDynamicColor = !useDynamicColor },
+                            onToggleHideQueueTotal = viewModel::toggleHideQueueTotal,
                             onSelectKind = viewModel::selectKindFilter,
                             onSelectCategory = viewModel::selectCategoryFilter,
                             onClearFilters = viewModel::clearFilters,
@@ -143,6 +150,24 @@ fun BuyListAppRoot(
                             onRestoreToQueue = viewModel::restoreBoughtItem,
                             onEditItem = viewModel::openEditSheet,
                             onDeleteItem = viewModel::deleteItem,
+                        )
+                    }
+
+                    AppTab.SETTINGS -> {
+                        SettingsScreen(
+                            colorSchemeMode = uiState.colorSchemeMode,
+                            hideQueueTotal = uiState.hideQueueTotal,
+                            categories = uiState.categories,
+                            updateState = uiState.updateState,
+                            currentAppVersion = uiState.currentAppVersion,
+                            listState = settingsListState,
+                            onSelectColorSchemeMode = viewModel::setColorSchemeMode,
+                            onToggleHideQueueTotal = viewModel::toggleHideQueueTotal,
+                            onCreateCategory = viewModel::createCategory,
+                            onDeleteCategory = viewModel::deleteCategory,
+                            onCheckForUpdates = viewModel::checkForAppUpdates,
+                            onDownloadAndInstallUpdate = viewModel::startAppUpdateDownload,
+                            onResumePendingInstall = viewModel::resumePendingAppInstall,
                         )
                     }
                 }
@@ -181,6 +206,7 @@ fun BuyListAppRoot(
                 onStoreNameChanged = viewModel::onSheetStoreNameChanged,
                 onPriceChanged = viewModel::onSheetPriceInputChanged,
                 onCurrencyChanged = viewModel::onSheetCurrencyChanged,
+                onQuantityChanged = viewModel::onSheetQuantityChanged,
                 onKindChanged = viewModel::onSheetKindChanged,
                 onCategoryChanged = viewModel::onSheetCategoryChanged,
                 onRecurrenceModeChanged = viewModel::onSheetRecurrenceModeChanged,

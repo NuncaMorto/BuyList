@@ -4,6 +4,7 @@ import com.buylist.app.data.ffi.CoreBridge
 import com.buylist.app.data.local.BuyItemDao
 import com.buylist.app.data.local.BuyItemEntity
 import com.buylist.app.data.local.CategoryDao
+import com.buylist.app.data.local.CategoryEntity
 import com.buylist.app.data.local.DefaultCategories
 import com.buylist.app.data.local.toModel
 import com.buylist.app.domain.BuyListRepository
@@ -83,6 +84,35 @@ class OfflineBuyListRepository(
             }
         }
 
+    override suspend fun createCategory(
+        name: String,
+        iconName: String,
+        colorHex: String,
+    ): Long = withContext(ioDispatcher) {
+        val cleanedName = name.trim()
+        require(cleanedName.isNotEmpty()) { "Category name cannot be blank" }
+        val cleanedIcon = iconName.trim().ifBlank { "tag" }
+        val cleanedColor = colorHex.trim().ifBlank { "#2E7D32" }
+
+        transactionRunner.run {
+            val nextSortOrder = (categoryDao.getMaxSortOrder() ?: -1) + 1
+            categoryDao.upsert(
+                CategoryEntity(
+                    name = cleanedName,
+                    iconName = cleanedIcon,
+                    colorHex = cleanedColor,
+                    sortOrder = nextSortOrder,
+                ),
+            )
+        }
+    }
+
+    override suspend fun deleteCategory(categoryId: Long) {
+        withContext(ioDispatcher) {
+            categoryDao.deleteById(categoryId)
+        }
+    }
+
     override suspend fun saveItem(draft: BuyItemDraft, nowEpochMs: Long): Long =
         withContext(ioDispatcher) {
             val trimmedTitle = draft.title.trim()
@@ -98,6 +128,7 @@ class OfflineBuyListRepository(
             }
             val trimmedImageUrl = draft.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
             val trimmedCurrency = draft.currency.trim().ifBlank { "BRL" }
+            val safeQuantity = draft.quantity.coerceIn(1, 999)
             val trimmedNotes = draft.notes?.trim()?.takeIf { it.isNotEmpty() }
 
             transactionRunner.run {
@@ -110,6 +141,7 @@ class OfflineBuyListRepository(
                         imageUrl = trimmedImageUrl,
                         priceCents = draft.priceCents,
                         currency = trimmedCurrency,
+                        quantity = safeQuantity,
                         kind = draft.kind,
                         categoryId = draft.categoryId,
                         recurrenceMode = draft.recurrenceMode,
@@ -129,6 +161,7 @@ class OfflineBuyListRepository(
                         imageUrl = trimmedImageUrl,
                         priceCents = draft.priceCents,
                         currency = trimmedCurrency,
+                        quantity = safeQuantity,
                         kind = draft.kind,
                         categoryId = draft.categoryId,
                         priorityRank = nextRank,

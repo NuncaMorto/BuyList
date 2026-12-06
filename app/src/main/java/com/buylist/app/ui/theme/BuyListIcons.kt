@@ -882,6 +882,365 @@ object BuyListIcons {
         }
     }
 
+    val Settings: ImageVector by lazy {
+        roundedIcon("Settings") {
+            moveTo(19.14f, 12.94f)
+            curveTo(19.18f, 12.64f, 19.2f, 12.33f, 19.2f, 12f)
+            curveTo(19.2f, 11.68f, 19.18f, 11.36f, 19.13f, 11.06f)
+            lineTo(21.16f, 9.48f)
+            curveTo(21.34f, 9.34f, 21.39f, 9.07f, 21.28f, 8.87f)
+            lineTo(19.36f, 5.55f)
+            curveTo(19.24f, 5.33f, 18.99f, 5.26f, 18.77f, 5.33f)
+            lineTo(16.38f, 6.29f)
+            curveTo(15.88f, 5.91f, 15.35f, 5.59f, 14.76f, 5.35f)
+            lineTo(14.4f, 2.81f)
+            curveTo(14.36f, 2.57f, 14.16f, 2.4f, 13.92f, 2.4f)
+            horizontalLineTo(10.08f)
+            curveTo(9.84f, 2.4f, 9.65f, 2.57f, 9.61f, 2.81f)
+            lineTo(9.25f, 5.35f)
+            curveTo(8.66f, 5.59f, 8.12f, 5.92f, 7.63f, 6.29f)
+            lineTo(5.24f, 5.33f)
+            curveTo(5.02f, 5.25f, 4.77f, 5.33f, 4.65f, 5.55f)
+            lineTo(2.74f, 8.87f)
+            curveTo(2.62f, 9.08f, 2.66f, 9.34f, 2.86f, 9.48f)
+            lineTo(4.89f, 11.06f)
+            curveTo(4.84f, 11.36f, 4.8f, 11.69f, 4.8f, 12f)
+            curveTo(4.8f, 12.31f, 4.82f, 12.64f, 4.87f, 12.94f)
+            lineTo(2.84f, 14.52f)
+            curveTo(2.66f, 14.66f, 2.61f, 14.93f, 2.72f, 15.13f)
+            lineTo(4.64f, 18.45f)
+            curveTo(4.76f, 18.67f, 5.01f, 18.74f, 5.23f, 18.67f)
+            lineTo(7.62f, 17.71f)
+            curveTo(8.12f, 18.09f, 8.65f, 18.41f, 9.24f, 18.65f)
+            lineTo(9.6f, 21.19f)
+            curveTo(9.65f, 21.43f, 9.84f, 21.6f, 10.08f, 21.6f)
+            horizontalLineTo(13.92f)
+            curveTo(14.16f, 21.6f, 14.36f, 21.43f, 14.39f, 21.19f)
+            lineTo(14.75f, 18.65f)
+            curveTo(15.34f, 18.41f, 15.88f, 18.09f, 16.37f, 17.71f)
+            lineTo(18.76f, 18.67f)
+            curveTo(18.98f, 18.75f, 19.23f, 18.67f, 19.35f, 18.45f)
+            lineTo(21.27f, 15.13f)
+            curveTo(21.39f, 14.91f, 21.34f, 14.66f, 21.15f, 14.52f)
+            lineTo(19.14f, 12.94f)
+            close()
+            moveTo(12f, 15.6f)
+            curveTo(10.02f, 15.6f, 8.4f, 13.98f, 8.4f, 12f)
+            curveTo(8.4f, 10.02f, 10.02f, 8.4f, 12f, 8.4f)
+            curveTo(13.98f, 8.4f, 15.6f, 10.02f, 15.6f, 12f)
+            curveTo(15.6f, 13.98f, 13.98f, 15.6f, 12f, 15.6f)
+            close()
+        }
+    }
+
+    val Visibility: ImageVector by lazy {
+        roundedIcon("Visibility") {
+            moveTo(12f, 4.5f)
+            curveTo(7f, 4.5f, 2.73f, 7.61f, 1f, 12f)
+            curveTo(2.73f, 16.39f, 7f, 19.5f, 12f, 19.5f)
+            curveTo(17f, 19.5f, 21.27f, 16.39f, 23f, 12f)
+            curveTo(21.27f, 7.61f, 17f, 4.5f, 12f, 4.5f)
+            close()
+            moveTo(12f, 17f)
+            curveTo(9.24f, 17f, 7f, 14.76f, 7f, 12f)
+            curveTo(7f, 9.24f, 9.24f, 7f, 12f, 7f)
+            curveTo(14.76f, 7f, 17f, 9.24f, 17f, 12f)
+            curveTo(17f, 14.76f, 14.76f, 17f, 12f, 17f)
+            close()
+            moveTo(12f, 9f)
+            curveTo(10.34f, 9f, 9f, 10.34f, 9f, 12f)
+            curveTo(9f, 13.66f, 10.34f, 15f, 12f, 15f)
+            curveTo(13.66f, 15f, 15f, 13.66f, 15f, 12f)
+            curveTo(15f, 10.34f, 13.66f, 9f, 12f, 9f)
+            close()
+        }
+    }
+
+    val VisibilityOff: ImageVector by lazy {
+        roundedIcon("VisibilityOff") {
+            moveTo(12f, 7f)
+            curveTo(14.76f, 7f, 17f, 9.24f, 17f, 12f)
+            curveTo(17f, 12.65f, 16.87f, 13.26f, 16.64f, 13.83f)
+            lineTo(19.56f, 16.75f)
+            curveTo(21.07f, 15.49f, 22.26f, 13.86f, 22.99f, 12f)
+            curveTo(21.26f, 7.61f, 16.99f, 4.5f, 11.99f, 4.5f)
+            curveTo(10.59f, 4.5f, 9.25f, 4.75f, 8.01f, 5.2f)
+            lineTo(10.17f, 7.36f)
+            curveTo(10.74f, 7.13f, 11.35f, 7f, 12f, 7f)
+            close()
+            moveTo(2.71f, 3.16f)
+            curveTo(2.32f, 3.55f, 2.32f, 4.18f, 2.71f, 4.57f)
+            lineTo(4.68f, 6.54f)
+            curveTo(3.06f, 7.83f, 1.77f, 9.53f, 1f, 12f)
+            curveTo(2.73f, 16.39f, 7f, 19.5f, 12f, 19.5f)
+            curveTo(13.55f, 19.5f, 15.03f, 19.2f, 16.38f, 18.66f)
+            lineTo(19.43f, 21.71f)
+            curveTo(19.82f, 22.1f, 20.45f, 22.1f, 20.84f, 21.71f)
+            curveTo(21.23f, 21.32f, 21.23f, 20.69f, 20.84f, 20.3f)
+            lineTo(4.12f, 3.16f)
+            curveTo(3.73f, 2.77f, 3.1f, 2.77f, 2.71f, 3.16f)
+            close()
+            moveTo(12f, 17f)
+            curveTo(9.24f, 17f, 7f, 14.76f, 7f, 12f)
+            curveTo(7f, 11.18f, 7.2f, 10.41f, 7.55f, 9.73f)
+            lineTo(9.08f, 11.26f)
+            curveTo(9.03f, 11.5f, 9f, 11.75f, 9f, 12f)
+            curveTo(9f, 13.66f, 10.34f, 15f, 12f, 15f)
+            curveTo(12.25f, 15f, 12.5f, 14.97f, 12.74f, 14.92f)
+            lineTo(14.27f, 16.45f)
+            curveTo(13.59f, 16.8f, 12.82f, 17f, 12f, 17f)
+            close()
+        }
+    }
+
+    val ExpandMore: ImageVector by lazy {
+        roundedIcon("ExpandMore") {
+            moveTo(15.88f, 9.29f)
+            lineTo(12f, 13.17f)
+            lineTo(8.12f, 9.29f)
+            curveTo(7.73f, 8.9f, 7.1f, 8.9f, 6.71f, 9.29f)
+            curveTo(6.32f, 9.68f, 6.32f, 10.31f, 6.71f, 10.7f)
+            lineTo(11.3f, 15.29f)
+            curveTo(11.69f, 15.68f, 12.32f, 15.68f, 12.71f, 15.29f)
+            lineTo(17.3f, 10.7f)
+            curveTo(17.69f, 10.31f, 17.69f, 9.68f, 17.3f, 9.29f)
+            curveTo(16.91f, 8.91f, 16.27f, 8.9f, 15.88f, 9.29f)
+            close()
+        }
+    }
+
+    val Remove: ImageVector by lazy {
+        roundedIcon("Remove") {
+            moveTo(18f, 13f)
+            horizontalLineTo(6f)
+            curveTo(5.45f, 13f, 5f, 12.55f, 5f, 12f)
+            curveTo(5f, 11.45f, 5.45f, 11f, 6f, 11f)
+            horizontalLineTo(18f)
+            curveTo(18.55f, 11f, 19f, 11.45f, 19f, 12f)
+            curveTo(19f, 12.55f, 18.55f, 13f, 18f, 13f)
+            close()
+        }
+    }
+
+    val SystemUpdate: ImageVector by lazy {
+        roundedIcon("SystemUpdate") {
+            moveTo(17f, 1.01f)
+            lineTo(7f, 1f)
+            curveTo(5.9f, 1f, 5f, 1.9f, 5f, 3f)
+            verticalLineTo(21f)
+            curveTo(5f, 22.1f, 5.9f, 23f, 7f, 23f)
+            horizontalLineTo(17f)
+            curveTo(18.1f, 23f, 19f, 22.1f, 19f, 21f)
+            verticalLineTo(3f)
+            curveTo(19f, 1.9f, 18.1f, 1.01f, 17f, 1.01f)
+            close()
+            moveTo(17f, 19f)
+            horizontalLineTo(7f)
+            verticalLineTo(5f)
+            horizontalLineTo(17f)
+            verticalLineTo(19f)
+            close()
+            moveTo(15.29f, 13f)
+            horizontalLineTo(13f)
+            verticalLineTo(9f)
+            curveTo(13f, 8.45f, 12.55f, 8f, 12f, 8f)
+            curveTo(11.45f, 8f, 11f, 8.45f, 11f, 9f)
+            verticalLineTo(13f)
+            horizontalLineTo(8.71f)
+            curveTo(8.26f, 13f, 8.04f, 13.54f, 8.36f, 13.85f)
+            lineTo(11.65f, 17.14f)
+            curveTo(11.85f, 17.34f, 12.16f, 17.34f, 12.36f, 17.14f)
+            lineTo(15.65f, 13.85f)
+            curveTo(15.96f, 13.54f, 15.74f, 13f, 15.29f, 13f)
+            close()
+        }
+    }
+
+    val Pets: ImageVector by lazy {
+        roundedIcon("Pets") {
+            moveTo(4.5f, 9.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 9.5f, 9.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 4.5f, 9.5f)
+            close()
+            moveTo(9f, 5.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 14f, 5.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 9f, 5.5f)
+            close()
+            moveTo(14.5f, 9.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 19.5f, 9.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 14.5f, 9.5f)
+            close()
+            moveTo(17.34f, 14.86f)
+            curveTo(16.47f, 13.84f, 15.74f, 12.97f, 14.86f, 11.95f)
+            curveTo(14.4f, 11.41f, 13.81f, 11.07f, 13.12f, 10.96f)
+            curveTo(12.37f, 10.84f, 11.63f, 10.84f, 10.88f, 10.96f)
+            curveTo(10.19f, 11.07f, 9.6f, 11.41f, 9.14f, 11.95f)
+            curveTo(8.26f, 12.97f, 7.53f, 13.84f, 6.66f, 14.86f)
+            curveTo(5.35f, 16.17f, 3.73f, 17.63f, 4.04f, 19.74f)
+            curveTo(4.33f, 20.76f, 5.06f, 21.77f, 6.37f, 22.05f)
+            curveTo(7.1f, 22.2f, 9.43f, 21.61f, 11.91f, 21.61f)
+            horizontalLineTo(12.09f)
+            curveTo(14.57f, 21.61f, 16.9f, 22.2f, 17.63f, 22.05f)
+            curveTo(18.94f, 21.77f, 19.67f, 20.76f, 19.96f, 19.74f)
+            curveTo(20.27f, 17.63f, 18.65f, 16.17f, 17.34f, 14.86f)
+            close()
+        }
+    }
+
+    val DirectionsCar: ImageVector by lazy {
+        roundedIcon("DirectionsCar") {
+            moveTo(18.92f, 6.01f)
+            curveTo(18.72f, 5.42f, 18.16f, 5f, 17.5f, 5f)
+            horizontalLineTo(6.5f)
+            curveTo(5.84f, 5f, 5.29f, 5.42f, 5.08f, 6.01f)
+            lineTo(3f, 12f)
+            verticalLineTo(20f)
+            curveTo(3f, 20.55f, 3.45f, 21f, 4f, 21f)
+            horizontalLineTo(5f)
+            curveTo(5.55f, 21f, 6f, 20.55f, 6f, 20f)
+            verticalLineTo(19f)
+            horizontalLineTo(18f)
+            verticalLineTo(20f)
+            curveTo(18f, 20.55f, 18.45f, 21f, 19f, 21f)
+            horizontalLineTo(20f)
+            curveTo(20.55f, 21f, 21f, 20.55f, 21f, 20f)
+            verticalLineTo(12f)
+            lineTo(18.92f, 6.01f)
+            close()
+            moveTo(6.85f, 7f)
+            horizontalLineTo(17.14f)
+            lineTo(18.22f, 10.11f)
+            horizontalLineTo(5.77f)
+            lineTo(6.85f, 7f)
+            close()
+            moveTo(7.5f, 16f)
+            curveTo(6.67f, 16f, 6f, 15.33f, 6f, 14.5f)
+            curveTo(6f, 13.67f, 6.67f, 13f, 7.5f, 13f)
+            curveTo(8.33f, 13f, 9f, 13.67f, 9f, 14.5f)
+            curveTo(9f, 15.33f, 8.33f, 16f, 7.5f, 16f)
+            close()
+            moveTo(16.5f, 16f)
+            curveTo(15.67f, 16f, 15f, 15.33f, 15f, 14.5f)
+            curveTo(15f, 13.67f, 15.67f, 13f, 16.5f, 13f)
+            curveTo(17.33f, 13f, 18f, 13.67f, 18f, 14.5f)
+            curveTo(18f, 15.33f, 17.33f, 16f, 16.5f, 16f)
+            close()
+        }
+    }
+
+    val MenuBook: ImageVector by lazy {
+        roundedIcon("MenuBook") {
+            moveTo(21f, 5f)
+            curveTo(19.89f, 4.65f, 18.67f, 4.5f, 17.5f, 4.5f)
+            curveTo(15.55f, 4.5f, 13.45f, 4.9f, 12f, 6f)
+            curveTo(10.55f, 4.9f, 8.45f, 4.5f, 6.5f, 4.5f)
+            curveTo(4.55f, 4.5f, 2.45f, 4.9f, 1f, 6f)
+            verticalLineTo(19.65f)
+            curveTo(1f, 20.14f, 1.4f, 20.5f, 1.88f, 20.5f)
+            curveTo(2.03f, 20.5f, 2.18f, 20.46f, 2.31f, 20.39f)
+            curveTo(3.6f, 19.72f, 5.14f, 19.5f, 6.5f, 19.5f)
+            curveTo(8.45f, 19.5f, 10.55f, 19.9f, 12f, 21f)
+            curveTo(13.35f, 20.15f, 15.8f, 19.5f, 17.5f, 19.5f)
+            curveTo(18.88f, 19.5f, 20.39f, 19.72f, 21.69f, 20.39f)
+            curveTo(22.25f, 20.68f, 23f, 20.28f, 23f, 19.65f)
+            verticalLineTo(6f)
+            curveTo(22.4f, 5.55f, 21.75f, 5.25f, 21f, 5f)
+            close()
+            moveTo(21f, 18.5f)
+            curveTo(19.9f, 18.15f, 18.7f, 18f, 17.5f, 18f)
+            curveTo(15.8f, 18f, 13.35f, 18.65f, 12f, 19.5f)
+            verticalLineTo(8f)
+            curveTo(13.35f, 7.15f, 15.8f, 6.5f, 17.5f, 6.5f)
+            curveTo(18.7f, 6.5f, 19.9f, 6.65f, 21f, 7f)
+            verticalLineTo(18.5f)
+            close()
+        }
+    }
+
+    val LocalCafe: ImageVector by lazy {
+        roundedIcon("LocalCafe") {
+            moveTo(20f, 3f)
+            horizontalLineTo(4f)
+            verticalLineTo(13f)
+            curveTo(4f, 15.21f, 5.79f, 17f, 8f, 17f)
+            horizontalLineTo(14f)
+            curveTo(16.21f, 17f, 18f, 15.21f, 18f, 13f)
+            verticalLineTo(10f)
+            horizontalLineTo(20f)
+            curveTo(21.1f, 10f, 22f, 9.1f, 22f, 8f)
+            verticalLineTo(5f)
+            curveTo(22f, 3.9f, 21.1f, 3f, 20f, 3f)
+            close()
+            moveTo(20f, 8f)
+            horizontalLineTo(18f)
+            verticalLineTo(5f)
+            horizontalLineTo(20f)
+            verticalLineTo(8f)
+            close()
+            moveTo(3f, 21f)
+            horizontalLineTo(19f)
+            curveTo(19.55f, 21f, 20f, 20.55f, 20f, 20f)
+            curveTo(20f, 19.45f, 19.55f, 19f, 19f, 19f)
+            horizontalLineTo(3f)
+            curveTo(2.45f, 19f, 2f, 19.45f, 2f, 20f)
+            curveTo(2f, 20.55f, 2.45f, 21f, 3f, 21f)
+            close()
+        }
+    }
+
+    val Build: ImageVector by lazy {
+        roundedIcon("Build") {
+            moveTo(22.7f, 19f)
+            lineTo(13.6f, 9.9f)
+            curveTo(14.5f, 7.6f, 14f, 4.9f, 12.1f, 3f)
+            curveTo(10.1f, 1f, 7.1f, 0.6f, 4.7f, 1.7f)
+            lineTo(9f, 6f)
+            lineTo(6f, 9f)
+            lineTo(1.6f, 4.7f)
+            curveTo(0.4f, 7.1f, 0.9f, 10.1f, 2.9f, 12.1f)
+            curveTo(4.8f, 14f, 7.5f, 14.5f, 9.8f, 13.6f)
+            lineTo(18.9f, 22.7f)
+            curveTo(19.3f, 23.1f, 19.9f, 23.1f, 20.3f, 22.7f)
+            lineTo(22.6f, 20.4f)
+            curveTo(23.1f, 20f, 23.1f, 19.3f, 22.7f, 19f)
+            close()
+        }
+    }
+
+    data class CategoryIconOption(
+        val key: String,
+        val label: String,
+    )
+
+    val SelectableCategoryIcons: List<CategoryIconOption> = listOf(
+        CategoryIconOption("tag", "Geral"),
+        CategoryIconOption("shopping_cart", "Mercado"),
+        CategoryIconOption("home", "Casa"),
+        CategoryIconOption("devices", "Tech"),
+        CategoryIconOption("checkroom", "Moda"),
+        CategoryIconOption("medical_services", "Saúde"),
+        CategoryIconOption("fitness_center", "Esporte"),
+        CategoryIconOption("sports_esports", "Lazer"),
+        CategoryIconOption("pets", "Pets"),
+        CategoryIconOption("directions_car", "Auto"),
+        CategoryIconOption("menu_book", "Estudos"),
+        CategoryIconOption("local_cafe", "Café"),
+        CategoryIconOption("build", "Ferramentas"),
+    )
+
+    val SelectableCategoryColors: List<String> = listOf(
+        "#2E7D32",
+        "#00897B",
+        "#1565C0",
+        "#5E35B1",
+        "#8E24AA",
+        "#C62828",
+        "#EF6C00",
+        "#AD1457",
+        "#4E342E",
+        "#455A64",
+    )
+
     fun categoryIconFor(iconName: String): ImageVector = when (iconName.trim().lowercase()) {
         "shopping_cart" -> ShoppingCart
         "home" -> Home
@@ -890,6 +1249,11 @@ object BuyListIcons {
         "medical_services" -> MedicalServices
         "fitness_center" -> FitnessCenter
         "sports_esports" -> SportsEsports
+        "pets" -> Pets
+        "directions_car" -> DirectionsCar
+        "menu_book" -> MenuBook
+        "local_cafe" -> LocalCafe
+        "build" -> Build
         else -> Tag
     }
 }

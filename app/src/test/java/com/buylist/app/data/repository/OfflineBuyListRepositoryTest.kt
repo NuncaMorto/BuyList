@@ -312,6 +312,78 @@ class OfflineBuyListRepositoryTest {
         assertEquals(listOf(recurringId), boughtRecurring.map { it.id })
         assertEquals(listOf(wantId, needId), boughtHistory.map { it.id })
     }
+
+    @Test
+    fun saveItemPersistsQuantityAndClampsBelowOne() = runTest {
+        val id = repository.saveItem(
+            BuyItemDraft(
+                title = "Pilha AA",
+                url = "",
+                storeName = "Mercado",
+                imageUrl = null,
+                priceCents = 1990L,
+                quantity = 4,
+                kind = ItemKind.RECURRING,
+            ),
+            nowEpochMs = 1_000L,
+        )
+
+        val saved = repository.observePriorityQueue().first().single { it.id == id }
+        assertEquals(4, saved.quantity)
+
+        repository.saveItem(
+            BuyItemDraft(
+                id = id,
+                title = "Pilha AA",
+                url = "",
+                storeName = "Mercado",
+                imageUrl = null,
+                priceCents = 1990L,
+                quantity = 0,
+                kind = ItemKind.RECURRING,
+            ),
+            nowEpochMs = 2_000L,
+        )
+        val clamped = repository.observePriorityQueue().first().single { it.id == id }
+        assertEquals(1, clamped.quantity)
+    }
+
+    @Test
+    fun createAndDeleteCustomCategoryPreservesLinkedItems() = runTest {
+        repository.ensureDefaultsAndRefreshDueItems(nowEpochMs = 1_000L)
+        val petsId = repository.createCategory(
+            name = "  Pets  ",
+            iconName = "pets",
+            colorHex = "#EF6C00",
+        )
+
+        val categories = repository.observeCategories().first()
+        val created = categories.firstOrNull { it.id == petsId }
+        assertEquals("Pets", created?.name)
+        assertEquals("pets", created?.iconName)
+
+        val itemId = repository.saveItem(
+            BuyItemDraft(
+                title = "Ração 10kg",
+                url = "",
+                storeName = "Petz",
+                imageUrl = null,
+                priceCents = 15900L,
+                quantity = 2,
+                kind = ItemKind.RECURRING,
+                categoryId = petsId,
+            ),
+            nowEpochMs = 2_000L,
+        )
+
+        repository.deleteCategory(petsId)
+        val afterDeleteCategories = repository.observeCategories().first()
+        assertTrue(afterDeleteCategories.none { it.id == petsId })
+
+        val linkedItem = repository.observePriorityQueue().first().single { it.id == itemId }
+        assertNull(linkedItem.categoryId)
+        assertEquals(2, linkedItem.quantity)
+    }
 }
 
 private class FakeCoreBridge : CoreBridge {

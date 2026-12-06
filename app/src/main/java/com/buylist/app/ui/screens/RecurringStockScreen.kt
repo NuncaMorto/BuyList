@@ -321,8 +321,14 @@ private fun RecurringStockCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        val qty = item.quantity.coerceAtLeast(1)
+                        val lineTotal = item.priceCents?.let { it * qty }
                         Text(
-                            text = formatPrice(item.priceCents, item.currency),
+                            text = if (qty > 1) {
+                                "${formatPrice(lineTotal, item.currency)} (×$qty)"
+                            } else {
+                                formatPrice(item.priceCents, item.currency)
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
@@ -498,8 +504,14 @@ private fun BoughtHistoryCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        val qty = item.quantity.coerceAtLeast(1)
+                        val lineTotal = item.priceCents?.let { it * qty }
                         Text(
-                            text = formatPrice(item.priceCents, item.currency),
+                            text = if (qty > 1) {
+                                "${formatPrice(lineTotal, item.currency)} (×$qty)"
+                            } else {
+                                formatPrice(item.priceCents, item.currency)
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

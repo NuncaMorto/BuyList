@@ -1,6 +1,8 @@
 package com.buylist.app.ui.state
 
 import androidx.compose.runtime.Immutable
+import com.buylist.app.data.preferences.ColorSchemeMode
+import com.buylist.app.data.update.AppUpdateState
 import com.buylist.app.model.BuyItem
 import com.buylist.app.model.Category
 import com.buylist.app.model.ItemKind
@@ -9,6 +11,7 @@ import com.buylist.app.model.RecurrenceMode
 enum class AppTab {
     QUEUE,
     STOCK_AND_HISTORY,
+    SETTINGS,
 }
 
 enum class StockSubTab {
@@ -48,6 +51,7 @@ data class AddEditSheetState(
     val imageUrl: String? = null,
     val priceInput: String = "",
     val currency: String = "BRL",
+    val quantity: Int = 1,
     val kind: ItemKind = ItemKind.NEED,
     val categoryId: Long? = null,
     val recurrenceMode: RecurrenceMode = RecurrenceMode.NONE,
@@ -75,6 +79,10 @@ data class MainUiState(
     val categories: List<Category> = emptyList(),
     val financialSummary: QueueFinancialSummary = QueueFinancialSummary(),
     val sheetState: AddEditSheetState? = null,
+    val colorSchemeMode: ColorSchemeMode = ColorSchemeMode.STATIC_EMERALD,
+    val hideQueueTotal: Boolean = false,
+    val updateState: AppUpdateState = AppUpdateState.Idle,
+    val currentAppVersion: String = "0.1.0",
 ) {
     val filteredSubtotalCents: Long get() = financialSummary.primaryBrlCents
     val pricedItemCount: Int get() = financialSummary.pricedItemCount
