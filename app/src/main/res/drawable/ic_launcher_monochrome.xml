@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <group android:translateY="1.5">
+        <!-- Shopping Bag Handle -->
+        <path
+            android:pathData="M45,43.5 V38 C45,33 49,29 54,29 C59,29 63,33 63,38 V43.5"
+            android:strokeWidth="4.8"
+            android:strokeColor="#000000"
+            android:strokeLineCap="round" />
+
+        <!-- Shopping Bag Silhouette with Negative-Space Checkmark, Priority Bars, and Accent Dot -->
+        <path
+            android:fillColor="#000000"
+            android:fillType="evenOdd"
+            android:pathData="M40.5,41.5 H67.5 C71.5,41.5 74.2,44.3 74.8,48.2 L77,69.5 C77.5,74.2 73.8,78 69,78 H39 C34.2,78 30.5,74.2 31,69.5 L33.2,48.2 C33.8,44.3 36.5,41.5 40.5,41.5 Z M40.6,51.1 L42.8,53.3 L48.1,48.0 A1.56,1.56 0 0,1 50.3,50.2 L43.9,56.6 A1.56,1.56 0 0,1 41.7,56.6 L38.4,53.3 A1.56,1.56 0 0,1 40.6,51.1 Z M54.4,51.2 H60.6 A1.9,1.9 0 0,1 60.6,55 H54.4 A1.9,1.9 0 0,1 54.4,51.2 Z M67.2,48.7 A3.9,3.9 0 1,1 67.2,56.5 A3.9,3.9 0 1,1 67.2,48.7 Z M41.4,60.2 H64.1 A1.9,1.9 0 0,1 64.1,64 H41.4 A1.9,1.9 0 0,1 41.4,60.2 Z M41.4,68 H55.1 A1.9,1.9 0 0,1 55.1,71.8 H41.4 A1.9,1.9 0 0,1 41.4,68 Z" />
+    </group>
+</vector>
