@@ -59,13 +59,11 @@ jobs:
         with:
           workspaces: buylist-core -> target
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK 29.0.14206865
+      - name: Install Android SDK platform & NDK 29.0.14206865
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "ndk;29.0.14206865"
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
