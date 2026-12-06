@@ -1,10 +1,12 @@
 package com.buylist.app.data
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.buylist.app.data.ffi.CoreBridge
 import com.buylist.app.data.ffi.UniFfiCoreBridge
 import com.buylist.app.data.local.BuyListDatabase
 import com.buylist.app.data.repository.OfflineBuyListRepository
+import com.buylist.app.data.repository.TransactionRunner
 import com.buylist.app.domain.BuyListRepository
 
 object AppDataGraph {
@@ -36,6 +38,10 @@ object AppDataGraph {
                     buyItemDao = db.buyItemDao(),
                     categoryDao = db.categoryDao(),
                     coreBridge = bridge,
+                    transactionRunner = object : TransactionRunner {
+                        override suspend fun <T> run(block: suspend () -> T): T =
+                            db.withTransaction { block() }
+                    },
                 ).also { repository = it }
             }
         }

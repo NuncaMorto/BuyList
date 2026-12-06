@@ -12,13 +12,26 @@ import com.buylist.app.model.BuyItemDraft
 import com.buylist.app.model.Category
 import com.buylist.app.model.ItemStatus
 import com.buylist.app.model.LinkPreviewResult
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+
+interface TransactionRunner {
+    suspend fun <T> run(block: suspend () -> T): T
+}
+
+private object DirectTransactionRunner : TransactionRunner {
+    override suspend fun <T> run(block: suspend () -> T): T = block()
+}
 
 class OfflineBuyListRepository(
     private val buyItemDao: BuyItemDao,
     private val categoryDao: CategoryDao,
     private val coreBridge: CoreBridge,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val transactionRunner: TransactionRunner = DirectTransactionRunner,
 ) : BuyListRepository {
 
     override fun observePriorityQueue(): Flow<List<BuyItem>> =
@@ -33,122 +46,136 @@ class OfflineBuyListRepository(
     override fun observeCategories(): Flow<List<Category>> =
         categoryDao.observeAll().map { entities -> entities.map { it.toModel() } }
 
-    override suspend fun ensureDefaultsAndRefreshDueItems(nowEpochMs: Long): Int {
-        if (categoryDao.count() == 0) {
-            categoryDao.insertAll(DefaultCategories.all)
-        }
+    override suspend fun ensureDefaultsAndRefreshDueItems(nowEpochMs: Long): Int =
+        withContext(ioDispatcher) {
+            transactionRunner.run {
+                if (categoryDao.count() == 0) {
+                    categoryDao.insertAll(DefaultCategories.all)
+                }
 
-        val dueItems = buyItemDao.getBoughtRecurringSnapshot()
-            .filter { item ->
-                coreBridge.isRecurringDue(
-                    status = item.status,
-                    recurrenceMode = item.recurrenceMode,
-                    nextDueAtMs = item.nextDueAt,
-                    nowEpochMs = nowEpochMs,
-                )
+                val dueItems = buyItemDao.getBoughtRecurringSnapshot()
+                    .filter { item ->
+                        coreBridge.isRecurringDue(
+                            status = item.status,
+                            recurrenceMode = item.recurrenceMode,
+                            nextDueAtMs = item.nextDueAt,
+                            nowEpochMs = nowEpochMs,
+                        )
+                    }
+                    .sortedBy { it.nextDueAt ?: Long.MAX_VALUE }
+
+                if (dueItems.isEmpty()) {
+                    0
+                } else {
+                    var nextTopRank = (buyItemDao.getMinPriorityRank() ?: 0) - 1
+                    for (item in dueItems) {
+                        buyItemDao.update(
+                            item.copy(
+                                status = ItemStatus.ACTIVE,
+                                priorityRank = nextTopRank--,
+                                nextDueAt = null,
+                                updatedAt = nowEpochMs,
+                            ),
+                        )
+                    }
+                    dueItems.size
+                }
             }
-            .sortedBy { it.nextDueAt ?: Long.MAX_VALUE }
-
-        if (dueItems.isEmpty()) {
-            return 0
         }
 
-        var nextTopRank = (buyItemDao.getMinPriorityRank() ?: 0) - 1
-        for (item in dueItems) {
-            buyItemDao.update(
-                item.copy(
-                    status = ItemStatus.ACTIVE,
-                    priorityRank = nextTopRank--,
-                    nextDueAt = null,
-                    updatedAt = nowEpochMs,
-                ),
-            )
-        }
-        return dueItems.size
-    }
+    override suspend fun saveItem(draft: BuyItemDraft, nowEpochMs: Long): Long =
+        withContext(ioDispatcher) {
+            val trimmedTitle = draft.title.trim()
+            val trimmedUrl = draft.url.trim()
+            val normalizedUrl = if (trimmedUrl.isNotEmpty()) {
+                coreBridge.normalizeProductUrl(trimmedUrl) ?: trimmedUrl
+            } else {
+                ""
+            }
+            val trimmedStore = draft.storeName.trim()
+            val resolvedStoreName = trimmedStore.ifBlank {
+                if (normalizedUrl.isNotEmpty()) coreBridge.detectStoreName(normalizedUrl) else ""
+            }
+            val trimmedImageUrl = draft.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
+            val trimmedCurrency = draft.currency.trim().ifBlank { "BRL" }
+            val trimmedNotes = draft.notes?.trim()?.takeIf { it.isNotEmpty() }
 
-    override suspend fun saveItem(draft: BuyItemDraft, nowEpochMs: Long): Long {
-        val trimmedTitle = draft.title.trim()
-        val trimmedUrl = draft.url.trim()
-        val normalizedUrl = if (trimmedUrl.isNotEmpty()) {
-            coreBridge.normalizeProductUrl(trimmedUrl) ?: trimmedUrl
-        } else {
-            ""
+            transactionRunner.run {
+                val existing = draft.id?.let { buyItemDao.getById(it) }
+                if (existing != null) {
+                    val updated = existing.copy(
+                        title = trimmedTitle,
+                        url = normalizedUrl,
+                        storeName = resolvedStoreName,
+                        imageUrl = trimmedImageUrl,
+                        priceCents = draft.priceCents,
+                        currency = trimmedCurrency,
+                        kind = draft.kind,
+                        categoryId = draft.categoryId,
+                        recurrenceMode = draft.recurrenceMode,
+                        recurrenceIntervalDays = draft.recurrenceIntervalDays,
+                        notes = trimmedNotes,
+                        updatedAt = nowEpochMs,
+                    )
+                    buyItemDao.update(updated)
+                    existing.id
+                } else {
+                    val nextRank = (buyItemDao.getMaxPriorityRank() ?: -1) + 1
+                    val newEntity = BuyItemEntity(
+                        id = draft.id ?: 0,
+                        title = trimmedTitle,
+                        url = normalizedUrl,
+                        storeName = resolvedStoreName,
+                        imageUrl = trimmedImageUrl,
+                        priceCents = draft.priceCents,
+                        currency = trimmedCurrency,
+                        kind = draft.kind,
+                        categoryId = draft.categoryId,
+                        priorityRank = nextRank,
+                        status = ItemStatus.ACTIVE,
+                        recurrenceMode = draft.recurrenceMode,
+                        recurrenceIntervalDays = draft.recurrenceIntervalDays,
+                        notes = trimmedNotes,
+                        createdAt = nowEpochMs,
+                        updatedAt = nowEpochMs,
+                    )
+                    buyItemDao.upsert(newEntity)
+                }
+            }
         }
-        val trimmedStore = draft.storeName.trim()
-        val resolvedStoreName = trimmedStore.ifBlank {
-            if (normalizedUrl.isNotEmpty()) coreBridge.detectStoreName(normalizedUrl) else ""
-        }
-        val trimmedImageUrl = draft.imageUrl?.trim()?.takeIf { it.isNotEmpty() }
-        val trimmedCurrency = draft.currency.trim().ifBlank { "BRL" }
-        val trimmedNotes = draft.notes?.trim()?.takeIf { it.isNotEmpty() }
-
-        val existing = draft.id?.let { buyItemDao.getById(it) }
-        if (existing != null) {
-            val updated = existing.copy(
-                title = trimmedTitle,
-                url = normalizedUrl,
-                storeName = resolvedStoreName,
-                imageUrl = trimmedImageUrl,
-                priceCents = draft.priceCents,
-                currency = trimmedCurrency,
-                kind = draft.kind,
-                categoryId = draft.categoryId,
-                recurrenceMode = draft.recurrenceMode,
-                recurrenceIntervalDays = draft.recurrenceIntervalDays,
-                notes = trimmedNotes,
-                updatedAt = nowEpochMs,
-            )
-            buyItemDao.update(updated)
-            return existing.id
-        }
-
-        val nextRank = (buyItemDao.getMaxPriorityRank() ?: -1) + 1
-        val newEntity = BuyItemEntity(
-            id = draft.id ?: 0,
-            title = trimmedTitle,
-            url = normalizedUrl,
-            storeName = resolvedStoreName,
-            imageUrl = trimmedImageUrl,
-            priceCents = draft.priceCents,
-            currency = trimmedCurrency,
-            kind = draft.kind,
-            categoryId = draft.categoryId,
-            priorityRank = nextRank,
-            status = ItemStatus.ACTIVE,
-            recurrenceMode = draft.recurrenceMode,
-            recurrenceIntervalDays = draft.recurrenceIntervalDays,
-            notes = trimmedNotes,
-            createdAt = nowEpochMs,
-            updatedAt = nowEpochMs,
-        )
-        return buyItemDao.upsert(newEntity)
-    }
 
     override suspend fun deleteItem(itemId: Long) {
-        buyItemDao.deleteById(itemId)
+        withContext(ioDispatcher) {
+            buyItemDao.deleteById(itemId)
+        }
     }
 
     override suspend fun updatePriorityOrder(orderedItemIds: List<Long>) {
-        buyItemDao.reorderItems(orderedItemIds)
+        withContext(ioDispatcher) {
+            buyItemDao.reorderItems(orderedItemIds)
+        }
     }
 
     override suspend fun markAsBought(itemId: Long, nowEpochMs: Long) {
-        val item = buyItemDao.getById(itemId) ?: return
-        val transition = coreBridge.computeOnMarkBought(
-            kind = item.kind,
-            recurrenceMode = item.recurrenceMode,
-            intervalDays = item.recurrenceIntervalDays,
-            nowEpochMs = nowEpochMs,
-        )
-        buyItemDao.update(
-            item.copy(
-                status = transition.nextStatus,
-                lastBoughtAt = transition.lastBoughtAtMs ?: nowEpochMs,
-                nextDueAt = transition.nextDueAtMs,
-                updatedAt = nowEpochMs,
-            ),
-        )
+        withContext(ioDispatcher) {
+            transactionRunner.run {
+                val item = buyItemDao.getById(itemId) ?: return@run
+                val transition = coreBridge.computeOnMarkBought(
+                    kind = item.kind,
+                    recurrenceMode = item.recurrenceMode,
+                    intervalDays = item.recurrenceIntervalDays,
+                    nowEpochMs = nowEpochMs,
+                )
+                buyItemDao.update(
+                    item.copy(
+                        status = transition.nextStatus,
+                        lastBoughtAt = transition.lastBoughtAtMs ?: nowEpochMs,
+                        nextDueAt = transition.nextDueAtMs,
+                        updatedAt = nowEpochMs,
+                    ),
+                )
+            }
+        }
     }
 
     override suspend fun markRecurringDepleted(
@@ -156,38 +183,46 @@ class OfflineBuyListRepository(
         sendToTop: Boolean,
         nowEpochMs: Long,
     ) {
-        val item = buyItemDao.getById(itemId) ?: return
-        val transition = coreBridge.computeOnDepleted(
-            kind = item.kind,
-            recurrenceMode = item.recurrenceMode,
-            nowEpochMs = nowEpochMs,
-        )
-        val newRank = if (sendToTop) {
-            (buyItemDao.getMinPriorityRank() ?: 0) - 1
-        } else {
-            (buyItemDao.getMaxPriorityRank() ?: -1) + 1
+        withContext(ioDispatcher) {
+            transactionRunner.run {
+                val item = buyItemDao.getById(itemId) ?: return@run
+                val transition = coreBridge.computeOnDepleted(
+                    kind = item.kind,
+                    recurrenceMode = item.recurrenceMode,
+                    nowEpochMs = nowEpochMs,
+                )
+                val newRank = if (sendToTop) {
+                    (buyItemDao.getMinPriorityRank() ?: 0) - 1
+                } else {
+                    (buyItemDao.getMaxPriorityRank() ?: -1) + 1
+                }
+                buyItemDao.update(
+                    item.copy(
+                        status = transition.nextStatus,
+                        priorityRank = newRank,
+                        nextDueAt = null,
+                        updatedAt = nowEpochMs,
+                    ),
+                )
+            }
         }
-        buyItemDao.update(
-            item.copy(
-                status = transition.nextStatus,
-                priorityRank = newRank,
-                nextDueAt = null,
-                updatedAt = nowEpochMs,
-            ),
-        )
     }
 
     override suspend fun restoreBoughtItemToQueue(itemId: Long, nowEpochMs: Long) {
-        val item = buyItemDao.getById(itemId) ?: return
-        val bottomRank = (buyItemDao.getMaxPriorityRank() ?: -1) + 1
-        buyItemDao.update(
-            item.copy(
-                status = ItemStatus.ACTIVE,
-                priorityRank = bottomRank,
-                nextDueAt = null,
-                updatedAt = nowEpochMs,
-            ),
-        )
+        withContext(ioDispatcher) {
+            transactionRunner.run {
+                val item = buyItemDao.getById(itemId) ?: return@run
+                val bottomRank = (buyItemDao.getMaxPriorityRank() ?: -1) + 1
+                buyItemDao.update(
+                    item.copy(
+                        status = ItemStatus.ACTIVE,
+                        priorityRank = bottomRank,
+                        nextDueAt = null,
+                        updatedAt = nowEpochMs,
+                    ),
+                )
+            }
+        }
     }
 
     override suspend fun fetchLinkPreview(rawUrlOrSharedText: String): Result<LinkPreviewResult> =

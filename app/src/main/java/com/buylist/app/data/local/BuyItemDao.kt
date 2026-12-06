@@ -21,7 +21,7 @@ interface BuyItemDao {
     )
     fun observeBoughtRecurring(): Flow<List<BuyItemEntity>>
 
-    @Query("SELECT * FROM buy_items WHERE status = 'BOUGHT' ORDER BY lastBoughtAt DESC, updatedAt DESC")
+    @Query("SELECT * FROM buy_items WHERE status = 'BOUGHT' AND kind != 'RECURRING' ORDER BY lastBoughtAt DESC, updatedAt DESC")
     fun observeBoughtHistory(): Flow<List<BuyItemEntity>>
 
     @Query("SELECT * FROM buy_items WHERE id = :id LIMIT 1")
