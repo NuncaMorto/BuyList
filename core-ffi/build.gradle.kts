@@ -10,6 +10,8 @@ plugins {
     alias(libs.plugins.gobley.uniffi)
 }
 
+val arm64Only = (findProperty("buylistArm64Only") as? String)?.equals("true", ignoreCase = true) == true
+
 android {
     namespace = "com.buylist.coreffi"
     compileSdk = 35
@@ -18,7 +20,11 @@ android {
     defaultConfig {
         minSdk = 26
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += if (arm64Only) {
+                listOf("arm64-v8a")
+            } else {
+                listOf("arm64-v8a", "x86_64")
+            }
         }
     }
 

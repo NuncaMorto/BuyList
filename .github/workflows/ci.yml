@@ -3,8 +3,14 @@ name: CI
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - '.agents/**'
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - '.agents/**'
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -34,11 +40,26 @@ jobs:
         with:
           workspaces: buylist-core -> target
 
+      - name: Cache Android NDK 29.0.14206865
+        id: cache-ndk
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          key: android-ndk-29.0.14206865-v1
+
       - name: Install Android SDK platform & NDK 29.0.14206865
         run: |
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865"
+          PACKAGES=()
+          [ -d "$ANDROID_HOME/platforms/android-35" ] || PACKAGES+=("platforms;android-35")
+          [ -d "$ANDROID_HOME/build-tools/35.0.0" ] || PACKAGES+=("build-tools;35.0.0")
+          [ -d "$ANDROID_HOME/ndk/29.0.14206865" ] || PACKAGES+=("ndk;29.0.14206865")
+          if [ "${#PACKAGES[@]}" -gt 0 ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null || true
+            "$SDKMANAGER" "${PACKAGES[@]}"
+          else
+            echo "Android SDK 35, build-tools 35.0.0 and NDK 29.0.14206865 already present."
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -49,4 +70,4 @@ jobs:
       - name: Run Android unit tests
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --stacktrace
+          ./gradlew testDebugUnitTest -PbuylistArm64Only=true --stacktrace

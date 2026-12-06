@@ -49,22 +49,37 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Rust (host + Android targets)
+      - name: Set up Rust (host + Android arm64 target)
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
-          targets: aarch64-linux-android,x86_64-linux-android
+          targets: aarch64-linux-android
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: buylist-core -> target
 
+      - name: Cache Android NDK 29.0.14206865
+        id: cache-ndk
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          key: android-ndk-29.0.14206865-v1
+
       - name: Install Android SDK platform & NDK 29.0.14206865
         run: |
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.14206865"
+          PACKAGES=()
+          [ -d "$ANDROID_HOME/platforms/android-35" ] || PACKAGES+=("platforms;android-35")
+          [ -d "$ANDROID_HOME/build-tools/35.0.0" ] || PACKAGES+=("build-tools;35.0.0")
+          [ -d "$ANDROID_HOME/ndk/29.0.14206865" ] || PACKAGES+=("ndk;29.0.14206865")
+          if [ "${#PACKAGES[@]}" -gt 0 ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null || true
+            "$SDKMANAGER" "${PACKAGES[@]}"
+          else
+            echo "Android SDK 35, build-tools 35.0.0 and NDK 29.0.14206865 already present."
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -75,7 +90,7 @@ jobs:
       - name: Run Android unit tests
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --stacktrace
+          ./gradlew testDebugUnitTest -PbuylistArm64Only=true --stacktrace
 
       - name: Decode release keystore
         env:
@@ -95,6 +110,7 @@ jobs:
           BUYLIST_KEY_PASSWORD: ${{ secrets.BUYLIST_KEY_PASSWORD }}
         run: |
           ./gradlew :app:assembleRelease \
+            -PbuylistArm64Only=true \
             -PbuylistVersionName="${{ steps.version.outputs.version_name }}" \
             -PbuylistVersionCode="${{ steps.version.outputs.version_code }}" \
             --stacktrace
