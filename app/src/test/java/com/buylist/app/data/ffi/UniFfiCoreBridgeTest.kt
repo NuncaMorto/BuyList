@@ -3,6 +3,9 @@ package com.buylist.app.data.ffi
 import com.buylist.app.model.ItemKind
 import com.buylist.app.model.ItemStatus
 import com.buylist.app.model.RecurrenceMode
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,7 +19,12 @@ class UniFfiCoreBridgeTest {
     @Test
     fun detectStoreNameAndExtractUrlWorkViaRustUniFfi() {
         assertEquals("Amazon", bridge.detectStoreName("https://www.amazon.com.br/dp/B09TEST"))
-        assertEquals("Loja", bridge.detectStoreName("https://example.com/product"))
+        assertEquals(
+            "Mercado Livre",
+            bridge.detectStoreName("https://produto.mercadolivre.com.br/MLB-123456"),
+        )
+        assertEquals("example.com", bridge.detectStoreName("https://example.com/product"))
+        assertEquals("Loja", bridge.detectStoreName(""))
 
         val extracted = bridge.extractUrlFromSharedText(
             "Olha esse produto incrível https://www.amazon.com.br/dp/B09TEST na promoção",
@@ -28,20 +36,63 @@ class UniFfiCoreBridgeTest {
     fun normalizeProductUrlHandlesValidAndInvalidInputs() {
         assertEquals(
             "https://www.amazon.com.br/dp/B09TEST",
-            bridge.normalizeProductUrl("  https://www.amazon.com.br/dp/B09TEST  "),
+            bridge.normalizeProductUrl("  https://www.amazon.com.br/dp/B09TEST?utm_source=ig&tag=abc  "),
         )
         assertNull(bridge.normalizeProductUrl("   "))
         assertNull(bridge.normalizeProductUrl("not-a-valid-url"))
     }
 
     @Test
-    fun fetchProductPreviewReturnsSuccessForValidUrl() = runTest {
-        val result = bridge.fetchProductPreview("Confira https://www.amazon.com.br/dp/B09TEST")
-        assertTrue(result.isSuccess)
-        val preview = result.getOrThrow()
-        assertEquals("https://www.amazon.com.br/dp/B09TEST", preview.normalizedUrl)
-        assertEquals("Amazon", preview.storeName)
-        assertEquals("BRL", preview.currency)
+    fun fetchProductPreviewParsesLoopbackHtmlAndRejectsInvalidInput() = runTest {
+        val html = """
+            <!doctype html>
+            <html>
+              <head>
+                <meta property="og:title" content="Cafeteira Italiana 6 Xícaras" />
+                <meta property="og:image" content="https://cdn.example.com/cafeteira.jpg" />
+                <meta property="product:price:amount" content="189.90" />
+                <meta property="product:price:currency" content="BRL" />
+              </head>
+              <body><h1>Cafeteira Italiana 6 Xícaras</h1></body>
+            </html>
+        """.trimIndent()
+        val bodyBytes = html.toByteArray(Charsets.UTF_8)
+
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            val port = server.localPort
+            val serverThread = thread(start = true, isDaemon = true) {
+                server.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    val headers = "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: text/html; charset=utf-8\r\n" +
+                        "Content-Length: ${bodyBytes.size}\r\n" +
+                        "Connection: close\r\n\r\n"
+                    val out = socket.getOutputStream()
+                    out.write(headers.toByteArray(Charsets.US_ASCII))
+                    out.write(bodyBytes)
+                    out.flush()
+                }
+            }
+
+            val url = "http://127.0.0.1:$port/produto"
+            val result = bridge.fetchProductPreview("Confira $url")
+            serverThread.join(5_000L)
+
+            assertTrue("Expected success, got: ${result.exceptionOrNull()}", result.isSuccess)
+            val preview = result.getOrThrow()
+            assertEquals(url, preview.normalizedUrl)
+            assertEquals("Cafeteira Italiana 6 Xícaras", preview.title)
+            assertEquals("https://cdn.example.com/cafeteira.jpg", preview.imageUrl)
+            assertEquals(18990L, preview.priceCents)
+            assertEquals("BRL", preview.currency)
+        }
+
+        val invalidResult = bridge.fetchProductPreview("   ")
+        assertTrue(invalidResult.isFailure)
     }
 
     @Test
