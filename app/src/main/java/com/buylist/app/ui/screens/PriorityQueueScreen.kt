@@ -1,34 +1,34 @@
 package com.buylist.app.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Autorenew
-import androidx.compose.material.icons.rounded.FilterListOff
-import androidx.compose.material.icons.rounded.ShoppingCartCheckout
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,7 +45,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -53,16 +55,20 @@ import androidx.compose.ui.zIndex
 import com.buylist.app.model.BuyItem
 import com.buylist.app.model.Category
 import com.buylist.app.model.ItemKind
-import com.buylist.app.ui.MainUiState
 import com.buylist.app.ui.components.BuyItemCard
+import com.buylist.app.ui.state.MainUiState
+import com.buylist.app.ui.state.QueueFinancialSummary
+import com.buylist.app.ui.theme.BuyListIcons
+import com.buylist.app.ui.theme.ExpressiveMotion
 import com.buylist.app.ui.theme.LocalItemKindColors
-import com.buylist.app.ui.theme.formatPrice
 import com.buylist.app.ui.theme.parseCategoryColor
-import com.buylist.app.ui.theme.pluralLabelPtBr
+import com.buylist.app.ui.util.formatPrice
+import com.buylist.app.ui.util.pluralLabelPtBr
 
 @Composable
 fun PriorityQueueScreen(
     uiState: MainUiState,
+    listState: LazyListState,
     onSelectKind: (ItemKind?) -> Unit,
     onSelectCategory: (Long?) -> Unit,
     onClearFilters: () -> Unit,
@@ -70,11 +76,11 @@ fun PriorityQueueScreen(
     onMoveQueueItem: (fromIndex: Int, toIndex: Int) -> Unit,
     onCommitQueueReorder: () -> Unit,
     onEditItem: (BuyItem) -> Unit,
-    onDeleteItem: (BuyItem) -> Unit,
     onMarkItemBought: (BuyItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val listState = rememberLazyListState()
+    val haptic = LocalHapticFeedback.current
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val categoriesById = remember(uiState.categories) {
         uiState.categories.associateBy { it.id }
     }
@@ -89,22 +95,29 @@ fun PriorityQueueScreen(
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 8.dp,
+            bottom = 124.dp + navBarBottom,
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item(key = "editorial_header") {
+            EditorialQueueHeader()
+        }
+
         item(key = "financial_summary") {
-            FinancialSummaryCard(
-                subtotalCents = uiState.filteredSubtotalCents,
-                totalVisibleCount = uiState.totalVisibleCount,
-                pricedItemCount = uiState.pricedItemCount,
+            ExpressiveFinancialHeroCard(
+                summary = uiState.financialSummary,
                 stockedRecurringCount = uiState.boughtRecurringItems.size,
-                hasActiveFilter = uiState.selectedKind != null || uiState.selectedCategoryId != null,
+                hasActiveFilter = uiState.hasActiveFilter,
                 onOpenStockTab = onOpenStockTab,
             )
         }
 
-        item(key = "filter_rows") {
-            FilterChipsSection(
+        item(key = "filter_rails") {
+            ExpressiveFilterRails(
                 selectedKind = uiState.selectedKind,
                 selectedCategoryId = uiState.selectedCategoryId,
                 categories = uiState.categories,
@@ -131,6 +144,7 @@ fun PriorityQueueScreen(
                         onDragStart = {
                             draggingItemId = item.id
                             draggingDeltaY = 0f
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         },
                         onDragEnd = {
                             draggingItemId = null
@@ -161,6 +175,7 @@ fun PriorityQueueScreen(
                                 if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) {
                                     latestOnMove(currentIdx, currentIdx + 1)
                                     draggingDeltaY -= (nextInfo.offset - currentInfo.offset)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
                             } else if (dragAmount.y < 0f && currentIdx > 0) {
                                 val prevItem = itemsNow[currentIdx - 1]
@@ -168,10 +183,17 @@ fun PriorityQueueScreen(
                                 if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) {
                                     latestOnMove(currentIdx, currentIdx - 1)
                                     draggingDeltaY -= (prevInfo.offset - currentInfo.offset)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
                             }
                         },
                     )
+                }
+
+                val itemPlacementModifier = if (isDragging) {
+                    Modifier
+                } else {
+                    Modifier.animateItem()
                 }
 
                 BuyItemCard(
@@ -181,14 +203,13 @@ fun PriorityQueueScreen(
                     isDragging = isDragging,
                     dragHandleModifier = dragHandleModifier,
                     onEdit = { onEditItem(item) },
-                    onDelete = { onDeleteItem(item) },
                     onMarkBought = { onMarkItemBought(item) },
-                    modifier = Modifier
-                        .zIndex(if (isDragging) 1f else 0f)
+                    modifier = itemPlacementModifier
+                        .zIndex(if (isDragging) 2f else 0f)
                         .graphicsLayer {
                             translationY = if (isDragging) draggingDeltaY else 0f
-                            scaleX = if (isDragging) 1.015f else 1f
-                            scaleY = if (isDragging) 1.015f else 1f
+                            scaleX = if (isDragging) 1.02f else 1f
+                            scaleY = if (isDragging) 1.02f else 1f
                         },
                 )
             }
@@ -197,27 +218,55 @@ fun PriorityQueueScreen(
 }
 
 @Composable
-private fun FinancialSummaryCard(
-    subtotalCents: Long,
-    totalVisibleCount: Int,
-    pricedItemCount: Int,
+private fun EditorialQueueHeader() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(top = 6.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "BuyList",
+            style = MaterialTheme.typography.displaySmall,
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Text(
+                text = "Offline • Local",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExpressiveFinancialHeroCard(
+    summary: QueueFinancialSummary,
     stockedRecurringCount: Int,
     hasActiveFilter: Boolean,
     onOpenStockTab: () -> Unit,
 ) {
-    ElevatedCard(
+    val kindColors = LocalItemKindColors.current
+
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-        ),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 0.dp),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -227,30 +276,115 @@ private fun FinancialSummaryCard(
                 Text(
                     text = if (hasActiveFilter) "Subtotal filtrado" else "Subtotal da fila",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
                 )
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
                 ) {
-                    val countLabel = if (totalVisibleCount == 1) "1 item" else "$totalVisibleCount itens"
+                    val countLabel = if (summary.totalVisibleCount == 1) {
+                        "1 item"
+                    } else {
+                        "${summary.totalVisibleCount} itens"
+                    }
                     Text(
                         text = countLabel,
                         style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                     )
                 }
             }
 
             Text(
-                text = formatPrice(subtotalCents, "BRL"),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
+                text = formatPrice(summary.primaryBrlCents, "BRL"),
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
 
-            val missingPriceCount = totalVisibleCount - pricedItemCount
+            // Secondary foreign currency pills
+            if (summary.foreignTotals.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    summary.foreignTotals.forEach { foreign ->
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.62f),
+                        ) {
+                            Text(
+                                text = "+ ${formatPrice(foreign.totalCents, foreign.currency)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3-segment proportional bar for Recorrentes / Necessidades / Supérfluos
+            val nonZeroBreakdowns = summary.kindBreakdowns.filter { it.count > 0 }
+            if (nonZeroBreakdowns.isNotEmpty()) {
+                val totalBrl = nonZeroBreakdowns.sumOf { it.brlCents }
+                val useBrlWeights = totalBrl > 0L
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.35f)),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    nonZeroBreakdowns.forEach { segment ->
+                        val weight = if (useBrlWeights) {
+                            if (segment.brlCents > 0L) segment.brlCents.toFloat() else (totalBrl * 0.04f)
+                        } else {
+                            segment.count.toFloat()
+                        }
+                        if (weight > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(weight)
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(kindColors.forKind(segment.kind).accent),
+                            )
+                        }
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    nonZeroBreakdowns.forEach { segment ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(kindColors.forKind(segment.kind).accent),
+                            )
+                            Text(
+                                text = "${segment.kind.pluralLabelPtBr()} (${segment.count})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            val missingPriceCount = summary.totalVisibleCount - summary.pricedItemCount
             if (missingPriceCount > 0) {
                 Text(
                     text = if (missingPriceCount == 1) {
@@ -259,23 +393,23 @@ private fun FinancialSummaryCard(
                         "$missingPriceCount itens sem preço informado"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.76f),
                 )
             }
 
             if (stockedRecurringCount > 0) {
                 Surface(
                     onClick = onOpenStockTab,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     color = MaterialTheme.colorScheme.secondaryContainer,
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Autorenew,
+                            imageVector = BuyListIcons.RecurringCycle,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.size(16.dp),
@@ -287,6 +421,7 @@ private fun FinancialSummaryCard(
                                 "$stockedRecurringCount recorrentes em estoque • Ver"
                             },
                             style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
@@ -297,7 +432,7 @@ private fun FinancialSummaryCard(
 }
 
 @Composable
-private fun FilterChipsSection(
+private fun ExpressiveFilterRails(
     selectedKind: ItemKind?,
     selectedCategoryId: Long?,
     categories: List<Category>,
@@ -306,16 +441,14 @@ private fun FilterChipsSection(
 ) {
     val kindColors = LocalItemKindColors.current
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        // Row 1: Type filter
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Row 1: Semantic Kind Full-Pills
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item(key = "kind_all") {
-                FilterChip(
+                ExpressiveFilterPill(
+                    label = "Todos",
                     selected = selectedKind == null,
                     onClick = { onSelectKind(null) },
-                    label = { Text("Todos") },
                 )
             }
             items(
@@ -323,52 +456,106 @@ private fun FilterChipsSection(
                 key = { it.name },
             ) { kind ->
                 val colors = kindColors.forKind(kind)
-                FilterChip(
+                ExpressiveFilterPill(
+                    label = kind.pluralLabelPtBr(),
                     selected = selectedKind == kind,
+                    selectedContainerColor = colors.container,
+                    selectedContentColor = colors.onContainer,
+                    selectedBorderColor = colors.accent.copy(alpha = 0.65f),
                     onClick = { onSelectKind(if (selectedKind == kind) null else kind) },
-                    label = { Text(kind.pluralLabelPtBr()) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.container,
-                        selectedLabelColor = colors.onContainer,
-                    ),
                 )
             }
         }
 
-        // Row 2: Category filter
+        // Row 2: Category Full-Pills with real vector icons
         if (categories.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "category_all") {
-                    FilterChip(
+                    ExpressiveFilterPill(
+                        label = "Todas",
                         selected = selectedCategoryId == null,
                         onClick = { onSelectCategory(null) },
-                        label = { Text("Todas") },
                     )
                 }
                 items(
                     items = categories,
                     key = { it.id },
                 ) { category ->
-                    val dotColor = parseCategoryColor(category.colorHex)
-                    FilterChip(
-                        selected = selectedCategoryId == category.id,
-                        onClick = {
-                            onSelectCategory(if (selectedCategoryId == category.id) null else category.id)
-                        },
+                    val selected = selectedCategoryId == category.id
+                    val accentColor = parseCategoryColor(
+                        colorHex = category.colorHex,
+                        fallback = MaterialTheme.colorScheme.secondary,
+                    )
+                    ExpressiveFilterPill(
+                        label = category.name,
+                        selected = selected,
                         leadingIcon = {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor),
+                            Icon(
+                                imageVector = BuyListIcons.categoryIconFor(category.iconName),
+                                contentDescription = null,
+                                tint = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    accentColor
+                                },
+                                modifier = Modifier.size(16.dp),
                             )
                         },
-                        label = { Text(category.name) },
+                        onClick = {
+                            onSelectCategory(if (selected) null else category.id)
+                        },
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ExpressiveFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    selectedContainerColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primaryContainer,
+    selectedContentColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    selectedBorderColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+    leadingIcon: (@Composable () -> Unit)? = null,
+) {
+    val container by animateColorAsState(
+        targetValue = if (selected) selectedContainerColor else MaterialTheme.colorScheme.surfaceContainerLow,
+        animationSpec = ExpressiveMotion.effectsSpring(),
+        label = "filterPillContainer",
+    )
+    val content by animateColorAsState(
+        targetValue = if (selected) selectedContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = ExpressiveMotion.effectsSpring(),
+        label = "filterPillContent",
+    )
+
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = container,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) selectedBorderColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (leadingIcon != null) {
+                leadingIcon()
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = content,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -381,8 +568,8 @@ private fun QueueEmptyState(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 18.dp),
-        shape = RoundedCornerShape(20.dp),
+            .padding(top = 12.dp),
+        shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -394,12 +581,12 @@ private fun QueueEmptyState(
         ) {
             Icon(
                 imageVector = if (hasItemsInQueue) {
-                    Icons.Rounded.FilterListOff
+                    BuyListIcons.FilterOff
                 } else {
-                    Icons.Rounded.ShoppingCartCheckout
+                    BuyListIcons.ShoppingBag
                 },
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
                 modifier = Modifier.size(48.dp),
             )
             Text(
@@ -409,6 +596,7 @@ private fun QueueEmptyState(
                     "Sua fila de compras está vazia"
                 },
                 style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
             )
@@ -416,7 +604,7 @@ private fun QueueEmptyState(
                 text = if (hasItemsInQueue) {
                     "Tente escolher outro tipo ou categoria para visualizar seus itens."
                 } else {
-                    "Compartilhe um link de qualquer loja ou toque em + Adicionar para montar sua fila."
+                    "Compartilhe um link de qualquer loja ou toque em + Novo para montar sua fila."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -424,7 +612,10 @@ private fun QueueEmptyState(
             )
             if (hasItemsInQueue) {
                 Spacer(modifier = Modifier.height(4.dp))
-                OutlinedButton(onClick = onClearFilters) {
+                OutlinedButton(
+                    onClick = onClearFilters,
+                    shape = CircleShape,
+                ) {
                     Text("Limpar filtros")
                 }
             }

@@ -10,75 +10,37 @@ import com.buylist.app.model.BuyItemDraft
 import com.buylist.app.model.Category
 import com.buylist.app.model.ItemKind
 import com.buylist.app.model.RecurrenceMode
-import com.buylist.app.ui.theme.formatPriceInputFromCents
-import com.buylist.app.ui.theme.parsePriceInputToCents
+import com.buylist.app.ui.state.AddEditSheetState
+import com.buylist.app.ui.state.AppTab
+import com.buylist.app.ui.state.CurrencyTotal
+import com.buylist.app.ui.state.KindBreakdown
+import com.buylist.app.ui.state.MainUiState
+import com.buylist.app.ui.state.QueueFinancialSummary
+import com.buylist.app.ui.state.StockSubTab
+import com.buylist.app.ui.state.UiEffect
+import com.buylist.app.ui.util.formatPriceInputFromCents
+import com.buylist.app.ui.util.parsePriceInputToCents
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-enum class AppTab {
-    QUEUE,
-    STOCK_AND_HISTORY,
-}
-
-data class AddEditSheetState(
-    val editingItemId: Long? = null,
-    val url: String = "",
-    val title: String = "",
-    val storeName: String = "",
-    val imageUrl: String? = null,
-    val priceInput: String = "",
-    val currency: String = "BRL",
-    val kind: ItemKind = ItemKind.NEED,
-    val categoryId: Long? = null,
-    val recurrenceMode: RecurrenceMode = RecurrenceMode.NONE,
-    val intervalDaysInput: String = "30",
-    val notes: String = "",
-    val isFetchingPreview: Boolean = false,
-    val previewMessage: String? = null,
-    val isPartialPreview: Boolean = false,
-    val errorMessage: String? = null,
-) {
-    val isEditing: Boolean get() = editingItemId != null
-}
-
-data class SnackbarPayload(
-    val message: String,
-    val actionLabel: String? = null,
-    val undoRestoreItemId: Long? = null,
-)
-
-data class MainUiState(
-    val activeTab: AppTab = AppTab.QUEUE,
-    val selectedKind: ItemKind? = null,
-    val selectedCategoryId: Long? = null,
-    val visibleQueueItems: List<BuyItem> = emptyList(),
-    val totalQueueCount: Int = 0,
-    val boughtRecurringItems: List<BuyItem> = emptyList(),
-    val boughtHistoryItems: List<BuyItem> = emptyList(),
-    val categories: List<Category> = emptyList(),
-    val filteredSubtotalCents: Long = 0L,
-    val pricedItemCount: Int = 0,
-    val totalVisibleCount: Int = 0,
-    val sheetState: AddEditSheetState? = null,
-    val snackbarMessage: String? = null,
-    val snackbarActionLabel: String? = null,
-    val undoRestoreItemId: Long? = null,
-)
+import java.util.Locale
 
 private data class FilterAndUiControls(
     val activeTab: AppTab = AppTab.QUEUE,
+    val stockSubTab: StockSubTab = StockSubTab.IN_STOCK,
     val selectedKind: ItemKind? = null,
     val selectedCategoryId: Long? = null,
     val sheetState: AddEditSheetState? = null,
-    val snackbar: SnackbarPayload? = null,
 )
 
 class MainViewModel(
@@ -89,8 +51,8 @@ class MainViewModel(
     private val controls = MutableStateFlow(FilterAndUiControls())
     private val optimisticFullOrderIds = MutableStateFlow<List<Long>?>(null)
 
-    @Volatile
-    private var latestQueueSnapshot: List<BuyItem> = emptyList()
+    private val _effects = Channel<UiEffect>(Channel.BUFFERED)
+    val effects: Flow<UiEffect> = _effects.receiveAsFlow()
 
     private var previewDebounceJob: Job? = null
     private var previewFetchJob: Job? = null
@@ -102,7 +64,6 @@ class MainViewModel(
         repository.observeBoughtHistory(),
         repository.observeCategories(),
     ) { queue, boughtRecurring, boughtHistory, categories ->
-        latestQueueSnapshot = queue
         RepoSnapshot(
             queue = queue,
             boughtRecurring = boughtRecurring,
@@ -118,8 +79,9 @@ class MainViewModel(
     ) { repo, ui, optimisticIds ->
         val orderedQueue = if (optimisticIds != null) {
             val byId = repo.queue.associateBy { it.id }
+            val optimisticSet = optimisticIds.toHashSet()
             val reordered = optimisticIds.mapNotNull { byId[it] }
-            val missing = repo.queue.filter { item -> item.id !in optimisticIds.toSet() }
+            val missing = repo.queue.filter { item -> item.id !in optimisticSet }
             reordered + missing
         } else {
             repo.queue
@@ -131,29 +93,25 @@ class MainViewModel(
             kindOk && categoryOk
         }
 
-        val subtotalCents = visibleQueue.sumOf { it.priceCents ?: 0L }
-        val pricedCount = visibleQueue.count { it.priceCents != null }
+        val financialSummary = computeFinancialSummary(visibleQueue)
 
         MainUiState(
             activeTab = ui.activeTab,
+            stockSubTab = ui.stockSubTab,
             selectedKind = ui.selectedKind,
             selectedCategoryId = ui.selectedCategoryId,
             visibleQueueItems = visibleQueue,
+            fullQueueOrderIds = orderedQueue.map { it.id },
             totalQueueCount = repo.queue.size,
             boughtRecurringItems = repo.boughtRecurring,
             boughtHistoryItems = repo.boughtHistory,
             categories = repo.categories,
-            filteredSubtotalCents = subtotalCents,
-            pricedItemCount = pricedCount,
-            totalVisibleCount = visibleQueue.size,
+            financialSummary = financialSummary,
             sheetState = ui.sheetState,
-            snackbarMessage = ui.snackbar?.message,
-            snackbarActionLabel = ui.snackbar?.actionLabel,
-            undoRestoreItemId = ui.snackbar?.undoRestoreItemId,
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.Eagerly,
+        started = SharingStarted.WhileSubscribed(5_000),
         initialValue = MainUiState(),
     )
 
@@ -169,7 +127,7 @@ class MainViewModel(
                 } else {
                     "$refreshedCount itens recorrentes voltaram para a fila!"
                 }
-                showSnackbar(message)
+                emitSnackbar(message)
             }
         }
 
@@ -180,13 +138,18 @@ class MainViewModel(
                     sharedLinkHolder.consume()
                     val extractedUrl = repository.extractSharedUrl(rawSharedText) ?: rawSharedText.trim()
                     openAddSheet(initialUrl = extractedUrl)
-                    fetchLinkPreviewInternal(rawInput = rawSharedText)
+                    lastAutoFetchedUrl = extractedUrl
+                    fetchLinkPreviewInternal(rawInput = rawSharedText, forceOverwrite = true)
                 }
         }
     }
 
     fun selectTab(tab: AppTab) {
         controls.update { it.copy(activeTab = tab) }
+    }
+
+    fun selectStockSubTab(tab: StockSubTab) {
+        controls.update { it.copy(stockSubTab = tab) }
     }
 
     fun selectKindFilter(kind: ItemKind?) {
@@ -202,17 +165,18 @@ class MainViewModel(
     }
 
     fun onMoveQueueItem(fromIndex: Int, toIndex: Int) {
-        val visible = uiState.value.visibleQueueItems
+        val state = uiState.value
+        val visible = state.visibleQueueItems
         if (fromIndex !in visible.indices || toIndex !in visible.indices || fromIndex == toIndex) {
             return
         }
 
-        val currentFullIds = optimisticFullOrderIds.value ?: latestQueueSnapshot.map { it.id }
+        val currentFullIds = optimisticFullOrderIds.value ?: state.fullQueueOrderIds
         val visibleIds = visible.map { it.id }.toMutableList()
         val movedId = visibleIds.removeAt(fromIndex)
         visibleIds.add(toIndex, movedId)
 
-        val visibleSet = visibleIds.toSet()
+        val visibleSet = visibleIds.toHashSet()
         val merged = currentFullIds.toMutableList()
         var visibleCursor = 0
         for (i in merged.indices) {
@@ -322,7 +286,7 @@ class MainViewModel(
             previewDebounceJob = viewModelScope.launch {
                 delay(PREVIEW_DEBOUNCE_MS)
                 lastAutoFetchedUrl = trimmed
-                fetchLinkPreviewInternal(rawInput = trimmed)
+                fetchLinkPreviewInternal(rawInput = trimmed, forceOverwrite = true)
             }
         }
     }
@@ -335,7 +299,7 @@ class MainViewModel(
         }
         previewDebounceJob?.cancel()
         lastAutoFetchedUrl = currentUrl
-        fetchLinkPreviewInternal(rawInput = currentUrl)
+        fetchLinkPreviewInternal(rawInput = currentUrl, forceOverwrite = true)
     }
 
     fun onSheetTitleChanged(title: String) {
@@ -450,16 +414,24 @@ class MainViewModel(
             }.onSuccess {
                 previewDebounceJob?.cancel()
                 previewFetchJob?.cancel()
-                controls.update {
-                    it.copy(
-                        sheetState = null,
-                        snackbar = SnackbarPayload(
-                            message = if (wasEditing) "Alterações salvas!" else "Item salvo na fila!",
-                        ),
-                    )
-                }
+                controls.update { it.copy(sheetState = null) }
+                emitSnackbar(if (wasEditing) "Alterações salvas!" else "Item salvo na fila!")
             }.onFailure {
                 updateSheet { it.copy(errorMessage = "Não foi possível salvar o item. Tente novamente.") }
+            }
+        }
+    }
+
+    fun deleteEditingItem() {
+        val editingId = controls.value.sheetState?.editingItemId ?: return
+        viewModelScope.launch {
+            runCatching {
+                repository.deleteItem(editingId)
+            }.onSuccess {
+                previewDebounceJob?.cancel()
+                previewFetchJob?.cancel()
+                controls.update { it.copy(sheetState = null) }
+                emitSnackbar("Item excluído.")
             }
         }
     }
@@ -479,9 +451,9 @@ class MainViewModel(
                     } else {
                         "Em estoque — toque em Acabou quando precisar repor."
                     }
-                    showSnackbar(message)
+                    emitSnackbar(message)
                 } else {
-                    showSnackbar(
+                    emitSnackbar(
                         message = "Marcado como comprado",
                         actionLabel = "Desfazer",
                         undoRestoreItemId = item.id,
@@ -496,7 +468,7 @@ class MainViewModel(
             runCatching {
                 repository.markRecurringDepleted(item.id, sendToTop = true)
             }.onSuccess {
-                showSnackbar("\"${item.title}\" voltou para o topo da fila!")
+                emitSnackbar("\"${item.title}\" voltou para o topo da fila!")
             }
         }
     }
@@ -515,7 +487,7 @@ class MainViewModel(
                 } else {
                     "Item devolvido para a fila!"
                 }
-                showSnackbar(msg)
+                emitSnackbar(msg)
             }
         }
     }
@@ -525,16 +497,12 @@ class MainViewModel(
             runCatching {
                 repository.deleteItem(item.id)
             }.onSuccess {
-                showSnackbar("Item excluído.")
+                emitSnackbar("Item excluído.")
             }
         }
     }
 
-    fun dismissSnackbar() {
-        controls.update { it.copy(snackbar = null) }
-    }
-
-    private fun fetchLinkPreviewInternal(rawInput: String) {
+    private fun fetchLinkPreviewInternal(rawInput: String, forceOverwrite: Boolean = false) {
         previewFetchJob?.cancel()
         updateSheet {
             it.copy(
@@ -550,24 +518,24 @@ class MainViewModel(
             result.onSuccess { preview ->
                 updateSheet { current ->
                     val nextUrl = preview.normalizedUrl.ifBlank { current.url }
-                    val nextTitle = if (current.title.isBlank() && !preview.title.isNullOrBlank()) {
+                    val nextTitle = if (!preview.title.isNullOrBlank() && (forceOverwrite || current.title.isBlank())) {
                         preview.title
                     } else {
                         current.title
                     }
-                    val nextStore = if (current.storeName.isBlank() && preview.storeName.isNotBlank()) {
+                    val nextStore = if (preview.storeName.isNotBlank() && (forceOverwrite || current.storeName.isBlank())) {
                         preview.storeName
                     } else {
                         current.storeName
                     }
                     val nextImage = preview.imageUrl?.takeIf { it.isNotBlank() } ?: current.imageUrl
-                    val nextPrice = if (current.priceInput.isBlank() && preview.priceCents != null) {
+                    val nextPrice = if (preview.priceCents != null && (forceOverwrite || current.priceInput.isBlank())) {
                         formatPriceInputFromCents(preview.priceCents)
                     } else {
                         current.priceInput
                     }
                     val nextCurrency = if (preview.priceCents != null && preview.currency.isNotBlank()) {
-                        preview.currency
+                        preview.currency.uppercase(Locale.ROOT)
                     } else {
                         current.currency
                     }
@@ -608,20 +576,75 @@ class MainViewModel(
         }
     }
 
-    private fun showSnackbar(
+    private fun emitSnackbar(
         message: String,
         actionLabel: String? = null,
         undoRestoreItemId: Long? = null,
     ) {
-        controls.update {
-            it.copy(
-                snackbar = SnackbarPayload(
-                    message = message,
-                    actionLabel = actionLabel,
-                    undoRestoreItemId = undoRestoreItemId,
-                ),
+        _effects.trySend(
+            UiEffect.ShowSnackbar(
+                message = message,
+                actionLabel = actionLabel,
+                undoRestoreItemId = undoRestoreItemId,
+            ),
+        )
+    }
+
+    private fun computeFinancialSummary(visibleQueue: List<BuyItem>): QueueFinancialSummary {
+        var primaryBrlCents = 0L
+        var pricedCount = 0
+        val foreignTotalsMap = linkedMapOf<String, Pair<Long, Int>>()
+
+        val kindCounts = IntArray(ItemKind.entries.size)
+        val kindBrlCents = LongArray(ItemKind.entries.size)
+
+        for (item in visibleQueue) {
+            val kindIdx = item.kind.ordinal
+            kindCounts[kindIdx]++
+
+            val cents = item.priceCents
+            if (cents != null) {
+                pricedCount++
+                val normalizedCurrency = item.currency.trim().uppercase(Locale.ROOT).ifEmpty { "BRL" }
+                if (normalizedCurrency == "BRL") {
+                    primaryBrlCents += cents
+                    kindBrlCents[kindIdx] += cents
+                } else {
+                    val existing = foreignTotalsMap[normalizedCurrency]
+                    foreignTotalsMap[normalizedCurrency] = if (existing == null) {
+                        cents to 1
+                    } else {
+                        (existing.first + cents) to (existing.second + 1)
+                    }
+                }
+            }
+        }
+
+        val foreignTotals = foreignTotalsMap.entries
+            .map { (currency, pair) ->
+                CurrencyTotal(
+                    currency = currency,
+                    totalCents = pair.first,
+                    itemCount = pair.second,
+                )
+            }
+            .sortedBy { it.currency }
+
+        val kindBreakdowns = listOf(ItemKind.RECURRING, ItemKind.NEED, ItemKind.WANT).map { kind ->
+            KindBreakdown(
+                kind = kind,
+                count = kindCounts[kind.ordinal],
+                brlCents = kindBrlCents[kind.ordinal],
             )
         }
+
+        return QueueFinancialSummary(
+            primaryBrlCents = primaryBrlCents,
+            foreignTotals = foreignTotals,
+            pricedItemCount = pricedCount,
+            totalVisibleCount = visibleQueue.size,
+            kindBreakdowns = kindBreakdowns,
+        )
     }
 
     private fun looksLikeHttpUrl(text: String): Boolean {
