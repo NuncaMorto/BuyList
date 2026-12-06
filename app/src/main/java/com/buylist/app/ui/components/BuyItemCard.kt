@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,19 +45,72 @@ import com.buylist.app.model.BuyItem
 import com.buylist.app.model.Category
 import com.buylist.app.model.ItemKind
 import com.buylist.app.ui.theme.BuyListIcons
-import com.buylist.app.ui.theme.ExpressiveMotion
+import com.buylist.app.ui.theme.ItemKindShapeBadge
 import com.buylist.app.ui.theme.LocalItemKindColors
 import com.buylist.app.ui.theme.parseCategoryColor
+import com.buylist.app.ui.theme.segmentedListCardContainerColor
 import com.buylist.app.ui.util.formatPrice
 import com.buylist.app.ui.util.formatRecurrenceBadge
 import com.buylist.app.ui.util.labelPtBr
 
-@OptIn(ExperimentalLayoutApi::class)
+enum class SegmentedCardPosition {
+    SINGLE,
+    FIRST,
+    MIDDLE,
+    LAST,
+}
+
+fun segmentedCardPosition(index: Int, totalCount: Int): SegmentedCardPosition = when {
+    totalCount <= 1 -> SegmentedCardPosition.SINGLE
+    index == 0 -> SegmentedCardPosition.FIRST
+    index >= totalCount - 1 -> SegmentedCardPosition.LAST
+    else -> SegmentedCardPosition.MIDDLE
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun animateSegmentedCardShape(
+    position: SegmentedCardPosition,
+    isDragging: Boolean = false,
+): RoundedCornerShape {
+    val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
+    val topTarget = when {
+        isDragging -> 24.dp
+        position == SegmentedCardPosition.SINGLE || position == SegmentedCardPosition.FIRST -> 24.dp
+        else -> 4.dp
+    }
+    val bottomTarget = when {
+        isDragging -> 24.dp
+        position == SegmentedCardPosition.SINGLE || position == SegmentedCardPosition.LAST -> 24.dp
+        else -> 4.dp
+    }
+
+    val topRadius by animateDpAsState(
+        targetValue = topTarget,
+        animationSpec = spatialSpec,
+        label = "segmentedCardTopCorner",
+    )
+    val bottomRadius by animateDpAsState(
+        targetValue = bottomTarget,
+        animationSpec = spatialSpec,
+        label = "segmentedCardBottomCorner",
+    )
+
+    return RoundedCornerShape(
+        topStart = topRadius,
+        topEnd = topRadius,
+        bottomStart = bottomRadius,
+        bottomEnd = bottomRadius,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun BuyItemCard(
     item: BuyItem,
     rankNumber: Int,
     category: Category?,
+    position: SegmentedCardPosition,
     isDragging: Boolean,
     dragHandleModifier: Modifier,
     onEdit: () -> Unit,
@@ -71,61 +125,64 @@ fun BuyItemCard(
         null
     }
 
-    val cornerRadius by animateDpAsState(
-        targetValue = if (isDragging) 32.dp else 24.dp,
-        animationSpec = ExpressiveMotion.spatialSpring(),
-        label = "cardCornerRadius",
-    )
+    val cardShape = animateSegmentedCardShape(position = position, isDragging = isDragging)
+    val baseContainer = segmentedListCardContainerColor()
     val elevation by animateDpAsState(
-        targetValue = if (isDragging) 14.dp else 1.5.dp,
-        animationSpec = ExpressiveMotion.spatialSpring(),
+        targetValue = if (isDragging) 14.dp else 0.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "cardElevation",
+    )
+    val tonalElevation by animateDpAsState(
+        targetValue = if (isDragging) 6.dp else 0.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "cardTonalElevation",
     )
     val containerColor by animateColorAsState(
         targetValue = if (isDragging) {
             MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLowest
+            baseContainer
         },
-        animationSpec = ExpressiveMotion.effectsSpring(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "cardContainer",
     )
     val borderColor by animateColorAsState(
         targetValue = if (isDragging) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
         } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            Color.Transparent
         },
-        animationSpec = ExpressiveMotion.effectsSpring(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "cardBorder",
     )
 
     Surface(
         onClick = onEdit,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(cornerRadius),
+        shape = cardShape,
         color = containerColor,
         shadowElevation = elevation,
-        border = BorderStroke(if (isDragging) 1.5.dp else 1.dp, borderColor),
+        tonalElevation = tonalElevation,
+        border = if (isDragging) BorderStroke(1.5.dp, borderColor) else null,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // 84.dp rounded thumbnail with overlaid #rankNumber pill
-                Box(modifier = Modifier.size(84.dp)) {
+                // 68.dp x 68.dp squircle thumbnail (16.dp) with overlaid #rankNumber pill
+                Box(modifier = Modifier.size(68.dp)) {
                     ProductThumbnail(
                         imageUrl = item.imageUrl,
                         contentDescription = item.title,
-                        size = 84.dp,
-                        cornerRadius = 20.dp,
+                        size = 68.dp,
+                        cornerRadius = 16.dp,
                     )
                     Surface(
                         shape = CircleShape,
@@ -133,44 +190,41 @@ fun BuyItemCard(
                         shadowElevation = 2.dp,
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(5.dp),
+                            .padding(4.dp),
                     ) {
                         Text(
                             text = "#$rankNumber",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                         )
                     }
                 }
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    // Top metadata pills: Kind/Recurrence, Category with icon, Store
+                    // Top metadata row: Organic MaterialShapes badge + Kind pill + Category + Store
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = kindColors.container,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ItemKindShapeBadge(
+                                kind = item.kind,
+                                size = 24.dp,
+                                iconSize = 13.dp,
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = kindColors.container,
                             ) {
-                                if (item.kind == ItemKind.RECURRING) {
-                                    Icon(
-                                        imageVector = BuyListIcons.RecurringCycle,
-                                        contentDescription = null,
-                                        tint = kindColors.onContainer,
-                                        modifier = Modifier.size(12.dp),
-                                    )
-                                }
                                 Text(
                                     text = if (recurrenceBadge != null) {
                                         "${item.kind.labelPtBr()} • $recurrenceBadge"
@@ -181,6 +235,7 @@ fun BuyItemCard(
                                     color = kindColors.onContainer,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 )
                             }
                         }
@@ -236,7 +291,6 @@ fun BuyItemCard(
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -254,7 +308,7 @@ fun BuyItemCard(
                 }
             }
 
-            // Clean bottom action row: bold tabular Price on left + OpenExternal + Comprar CTA + tactile Drag handle
+            // Bottom action row: bold tabular Price on left + OpenExternal + Comprar CTA + tactile Drag handle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -263,7 +317,6 @@ fun BuyItemCard(
                 Text(
                     text = formatPrice(item.priceCents, item.currency),
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold,
                     color = if (item.priceCents != null) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -283,7 +336,7 @@ fun BuyItemCard(
                             onClick = { openExternalLink(context, item.url) },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.size(40.dp),
+                            modifier = Modifier.size(38.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -299,7 +352,7 @@ fun BuyItemCard(
                     FilledTonalButton(
                         onClick = onMarkBought,
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 15.dp, vertical = 8.dp),
                     ) {
                         Icon(
                             imageVector = BuyListIcons.Check,
@@ -340,7 +393,7 @@ fun ProductThumbnail(
     contentDescription: String,
     size: Dp,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = 16.dp,
     backgroundColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
 ) {
     Box(

@@ -828,6 +828,60 @@ object BuyListIcons {
         }
     }
 
+    val Palette: ImageVector by lazy {
+        roundedIcon("Palette") {
+            moveTo(12f, 2f)
+            curveTo(6.49f, 2f, 2f, 6.49f, 2f, 12f)
+            curveTo(2f, 17.51f, 6.49f, 22f, 12f, 22f)
+            curveTo(13.38f, 22f, 14.5f, 20.88f, 14.5f, 19.5f)
+            curveTo(14.5f, 18.89f, 14.27f, 18.32f, 13.89f, 17.89f)
+            curveTo(13.53f, 17.48f, 13.31f, 16.95f, 13.31f, 16.36f)
+            curveTo(13.31f, 15.06f, 14.37f, 14f, 15.67f, 14f)
+            horizontalLineTo(17.5f)
+            curveTo(20.26f, 14f, 22f, 11.76f, 22f, 9f)
+            curveTo(22f, 5.13f, 17.52f, 2f, 12f, 2f)
+            close()
+            moveTo(6.5f, 12f)
+            curveTo(5.67f, 12f, 5f, 11.33f, 5f, 10.5f)
+            curveTo(5f, 9.67f, 5.67f, 9f, 6.5f, 9f)
+            curveTo(7.33f, 9f, 8f, 9.67f, 8f, 10.5f)
+            curveTo(8f, 11.33f, 7.33f, 12f, 6.5f, 12f)
+            close()
+            moveTo(9.5f, 8f)
+            curveTo(8.67f, 8f, 8f, 7.33f, 8f, 6.5f)
+            curveTo(8f, 5.67f, 8.67f, 5f, 9.5f, 5f)
+            curveTo(10.33f, 5f, 11f, 5.67f, 11f, 6.5f)
+            curveTo(11f, 7.33f, 10.33f, 8f, 9.5f, 8f)
+            close()
+            moveTo(14.5f, 8f)
+            curveTo(13.67f, 8f, 13f, 7.33f, 13f, 6.5f)
+            curveTo(13f, 5.67f, 13.67f, 5f, 14.5f, 5f)
+            curveTo(15.33f, 5f, 16f, 5.67f, 16f, 6.5f)
+            curveTo(16f, 7.33f, 15.33f, 8f, 14.5f, 8f)
+            close()
+            moveTo(17.5f, 11.5f)
+            curveTo(16.67f, 11.5f, 16f, 10.83f, 16f, 10f)
+            curveTo(16f, 9.17f, 16.67f, 8.5f, 17.5f, 8.5f)
+            curveTo(18.33f, 8.5f, 19f, 9.17f, 19f, 10f)
+            curveTo(19f, 10.83f, 18.33f, 11.5f, 17.5f, 11.5f)
+            close()
+        }
+    }
+
+    val Sparkle: ImageVector by lazy {
+        roundedIcon("Sparkle") {
+            moveTo(12f, 2f)
+            lineTo(14.4f, 8.6f)
+            lineTo(21f, 11f)
+            lineTo(14.4f, 13.4f)
+            lineTo(12f, 20f)
+            lineTo(9.6f, 13.4f)
+            lineTo(3f, 11f)
+            lineTo(9.6f, 8.6f)
+            close()
+        }
+    }
+
     fun categoryIconFor(iconName: String): ImageVector = when (iconName.trim().lowercase()) {
         "shopping_cart" -> ShoppingCart
         "home" -> Home
