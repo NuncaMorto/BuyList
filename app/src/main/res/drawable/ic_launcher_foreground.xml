@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.86"
+        android:scaleY="0.86">
+
+        <!-- Material 3 Expressive Cookie-8-Sided Scalloped Shape (#0E6B47) -->
+        <path
+            android:fillColor="#0E6B47"
+            android:pathData="M54,15 C60,15 64,19 66,23 C70,21 76,22 80,26 C84,30 85,36 83,40 C87,42 91,46 91,54 C91,62 87,66 83,68 C85,72 84,78 80,82 C76,86 70,87 66,85 C64,89 60,93 54,93 C48,93 44,89 42,85 C38,87 32,86 28,82 C24,78 23,72 25,68 C21,66 17,62 17,54 C17,46 21,42 25,40 C23,36 24,30 28,26 C32,22 38,21 42,23 C44,19 48,15 54,15 Z" />
+
+        <!-- Shopping Bag Handle -->
+        <path
+            android:pathData="M45,43.5 V38 C45,33 49,29 54,29 C59,29 63,33 63,38 V43.5"
+            android:strokeWidth="4.8"
+            android:strokeColor="#F6FBF7"
+            android:strokeLineCap="round" />
+
+        <!-- Subtle Tapered Rounded Bag Body -->
+        <path
+            android:fillColor="#F6FBF7"
+            android:pathData="M40.5,41.5 H67.5 C71.5,41.5 74.2,44.3 74.8,48.2 L77,69.5 C77.5,74.2 73.8,78 69,78 H39 C34.2,78 30.5,74.2 31,69.5 L33.2,48.2 C33.8,44.3 36.5,41.5 40.5,41.5 Z" />
+
+        <!-- Row 1: Checkmark -->
+        <path
+            android:pathData="M39.5,52.2 L42.8,55.5 L49.2,49.1"
+            android:strokeWidth="3.6"
+            android:strokeColor="#0E6B47"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+
+        <!-- Row 1: Short Priority Bar -->
+        <path
+            android:fillColor="#0E6B47"
+            android:pathData="M54.4,51.2 H60.6 A1.9,1.9 0 0,1 60.6,55 H54.4 A1.9,1.9 0 0,1 54.4,51.2 Z" />
+
+        <!-- Row 1: Warm Coral-Peach Accent Dot -->
+        <path
+            android:fillColor="#FF7F6B"
+            android:pathData="M67.2,48.7 A3.9,3.9 0 1,1 67.2,56.5 A3.9,3.9 0 1,1 67.2,48.7 Z" />
+
+        <!-- Row 2: Priority Bar -->
+        <path
+            android:fillColor="#0E6B47"
+            android:pathData="M41.4,60.2 H64.1 A1.9,1.9 0 0,1 64.1,64 H41.4 A1.9,1.9 0 0,1 41.4,60.2 Z" />
+
+        <!-- Row 3: Priority Bar (Shorter) -->
+        <path
+            android:fillColor="#0E6B47"
+            android:pathData="M41.4,68 H55.1 A1.9,1.9 0 0,1 55.1,71.8 H41.4 A1.9,1.9 0 0,1 41.4,68 Z" />
+    </group>
+</vector>
