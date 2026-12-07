@@ -1,8 +1,13 @@
 package com.buylist.app.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -24,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,7 +43,10 @@ import com.buylist.app.data.update.AppUpdateManager
 import com.buylist.app.domain.BuyListRepository
 import com.buylist.app.domain.SharedLinkHolder
 import com.buylist.app.ui.components.AddEditItemSheet
+import com.buylist.app.ui.components.BatchImportSheet
 import com.buylist.app.ui.components.ExpressiveFloatingBar
+import com.buylist.app.ui.screens.ExpressiveLabScreen
+import com.buylist.app.ui.screens.ItemDetailOverlay
 import com.buylist.app.ui.screens.PriorityQueueScreen
 import com.buylist.app.ui.screens.RecurringStockScreen
 import com.buylist.app.ui.screens.SettingsScreen
@@ -45,7 +54,7 @@ import com.buylist.app.ui.state.AppTab
 import com.buylist.app.ui.state.UiEffect
 import com.buylist.app.ui.theme.BuyListTheme
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun BuyListAppRoot(
     repository: BuyListRepository,
@@ -62,9 +71,8 @@ fun BuyListAppRoot(
         ),
     )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val useDynamicColor = uiState.colorSchemeMode == ColorSchemeMode.SYSTEM_DYNAMIC
 
-    BuyListTheme(dynamicColor = useDynamicColor) {
+    BuyListTheme(colorSchemeMode = uiState.colorSchemeMode) {
         val snackbarHostState = remember { SnackbarHostState() }
 
         val queueListState = rememberLazyListState()
@@ -101,12 +109,21 @@ fun BuyListAppRoot(
 
         val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
         val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+        var inspectingItemId by remember { mutableStateOf<Long?>(null) }
+        var showExpressiveLab by remember { mutableStateOf(false) }
+        val inspectingItem = remember(inspectingItemId, uiState.visibleQueueItems, uiState.boughtRecurringItems, uiState.boughtHistoryItems) {
+            val id = inspectingItemId ?: return@remember null
+            uiState.visibleQueueItems.firstOrNull { it.id == id }
+                ?: uiState.boughtRecurringItems.firstOrNull { it.id == id }
+                ?: uiState.boughtHistoryItems.firstOrNull { it.id == id }
+        }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-        ) {
+        SharedTransitionLayout {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
             AnimatedContent(
                 targetState = uiState.activeTab,
                 transitionSpec = {
@@ -130,12 +147,18 @@ fun BuyListAppRoot(
                             onToggleHideQueueTotal = viewModel::toggleHideQueueTotal,
                             onSelectKind = viewModel::selectKindFilter,
                             onSelectCategory = viewModel::selectCategoryFilter,
+                            onUpdateSearchQuery = viewModel::updateSearchQuery,
+                            onSelectSortMode = viewModel::selectSortMode,
+                            onSetMonthlyBudgetCents = viewModel::setMonthlyBudgetCents,
+                            onSelectBudgetStrategy = viewModel::setBudgetStrategy,
                             onClearFilters = viewModel::clearFilters,
                             onOpenStockTab = { viewModel.selectTab(AppTab.STOCK_AND_HISTORY) },
                             onMoveQueueItem = viewModel::onMoveQueueItem,
                             onCommitQueueReorder = viewModel::onCommitQueueReorder,
-                            onEditItem = viewModel::openEditSheet,
+                            onEditItem = { item -> inspectingItemId = item.id },
                             onMarkItemBought = viewModel::markItemBought,
+                            onRefreshPrices = viewModel::refreshQueuePrices,
+                            onOpenBatchImport = viewModel::openBatchImportSheet,
                         )
                     }
 
@@ -144,6 +167,8 @@ fun BuyListAppRoot(
                             selectedSubTab = uiState.stockSubTab,
                             boughtRecurringItems = uiState.boughtRecurringItems,
                             boughtHistoryItems = uiState.boughtHistoryItems,
+                            monthlyRecurringCostCents = uiState.monthlyRecurringCostCents,
+                            hideTotal = uiState.hideQueueTotal,
                             listState = stockListState,
                             onSelectSubTab = viewModel::selectStockSubTab,
                             onMarkDepleted = viewModel::markRecurringDepleted,
@@ -168,6 +193,10 @@ fun BuyListAppRoot(
                             onCheckForUpdates = viewModel::checkForAppUpdates,
                             onDownloadAndInstallUpdate = viewModel::startAppUpdateDownload,
                             onResumePendingInstall = viewModel::resumePendingAppInstall,
+                            onExportBackupJson = viewModel::exportBackupJson,
+                            onImportBackupJson = viewModel::importBackupJson,
+                            onShareQueueText = viewModel::buildShareableQueueText,
+                            onOpenExpressiveLab = { showExpressiveLab = true },
                         )
                     }
                 }
@@ -190,8 +219,47 @@ fun BuyListAppRoot(
                 toolbarExpanded = toolbarExpanded,
                 onSelectTab = viewModel::selectTab,
                 onAddClick = { viewModel.openAddSheet() },
+                onPasteFromClipboard = viewModel::openAddSheetFromClipboard,
+                onBatchImportClick = viewModel::openBatchImportSheet,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+
+            AnimatedVisibility(
+                visible = inspectingItem != null,
+                enter = fadeIn(effectsSpec) + scaleIn(initialScale = 0.94f),
+                exit = fadeOut(effectsSpec) + scaleOut(targetScale = 0.94f),
+            ) {
+                val target = inspectingItem
+                if (target != null) {
+                    ItemDetailOverlay(
+                        item = target,
+                        category = target.categoryId?.let { id ->
+                            uiState.categories.firstOrNull { it.id == id }
+                        },
+                        priceSnapshots = uiState.priceSnapshotsByItemId[target.id].orEmpty(),
+                        animatedVisibilityScope = this,
+                        onClose = { inspectingItemId = null },
+                        onEdit = {
+                            inspectingItemId = null
+                            viewModel.openEditSheet(target)
+                        },
+                        onMarkBought = { viewModel.markItemBought(target) },
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showExpressiveLab,
+                enter = fadeIn(effectsSpec) + scaleIn(initialScale = 0.96f),
+                exit = fadeOut(effectsSpec) + scaleOut(targetScale = 0.96f),
+            ) {
+                ExpressiveLabScreen(
+                    currentColorSchemeMode = uiState.colorSchemeMode,
+                    onSelectColorSchemeMode = viewModel::setColorSchemeMode,
+                    onClose = { showExpressiveLab = false },
+                )
+            }
+        }
         }
 
         val currentSheet = uiState.sheetState
@@ -205,6 +273,7 @@ fun BuyListAppRoot(
                 onTitleChanged = viewModel::onSheetTitleChanged,
                 onStoreNameChanged = viewModel::onSheetStoreNameChanged,
                 onPriceChanged = viewModel::onSheetPriceInputChanged,
+                onTargetPriceChanged = viewModel::onSheetTargetPriceChanged,
                 onCurrencyChanged = viewModel::onSheetCurrencyChanged,
                 onQuantityChanged = viewModel::onSheetQuantityChanged,
                 onKindChanged = viewModel::onSheetKindChanged,
@@ -214,6 +283,16 @@ fun BuyListAppRoot(
                 onNotesChanged = viewModel::onSheetNotesChanged,
                 onSave = viewModel::saveSheetItem,
                 onDelete = viewModel::deleteEditingItem,
+            )
+        }
+
+        val batchImport = uiState.batchImportState
+        if (batchImport != null) {
+            BatchImportSheet(
+                state = batchImport,
+                onExtractUrls = viewModel::extractUrlsForBatch,
+                onDismiss = viewModel::dismissBatchImportSheet,
+                onStartImport = viewModel::startBatchImport,
             )
         }
     }

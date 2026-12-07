@@ -1,22 +1,40 @@
 package com.buylist.app.data.repository
 
+import com.buylist.app.data.backup.BuyListBackupManager
+import com.buylist.app.data.backup.BuyListBackupPayload
 import com.buylist.app.data.ffi.CoreBridge
 import com.buylist.app.data.local.BuyItemDao
 import com.buylist.app.data.local.BuyItemEntity
 import com.buylist.app.data.local.CategoryDao
 import com.buylist.app.data.local.CategoryEntity
 import com.buylist.app.data.local.DefaultCategories
+import com.buylist.app.data.local.PriceSnapshotDao
+import com.buylist.app.data.local.PriceSnapshotEntity
 import com.buylist.app.data.local.toModel
 import com.buylist.app.domain.BuyListRepository
+import com.buylist.app.model.BatchPriceRefreshProgress
+import com.buylist.app.model.BudgetSimulation
+import com.buylist.app.model.BudgetStrategy
 import com.buylist.app.model.BuyItem
 import com.buylist.app.model.BuyItemDraft
 import com.buylist.app.model.Category
+import com.buylist.app.model.ItemKind
 import com.buylist.app.model.ItemStatus
 import com.buylist.app.model.LinkPreviewResult
+import com.buylist.app.model.PriceSnapshot
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 interface TransactionRunner {
@@ -33,6 +51,7 @@ class OfflineBuyListRepository(
     private val coreBridge: CoreBridge,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val transactionRunner: TransactionRunner = DirectTransactionRunner,
+    private val priceSnapshotDao: PriceSnapshotDao? = null,
 ) : BuyListRepository {
 
     override fun observePriorityQueue(): Flow<List<BuyItem>> =
@@ -46,6 +65,11 @@ class OfflineBuyListRepository(
 
     override fun observeCategories(): Flow<List<Category>> =
         categoryDao.observeAll().map { entities -> entities.map { it.toModel() } }
+
+    override fun observePriceSnapshots(): Flow<Map<Long, List<PriceSnapshot>>> =
+        priceSnapshotDao?.observeAll()?.map { list ->
+            list.map { it.toModel() }.groupBy { it.itemId }
+        } ?: flowOf(emptyMap())
 
     override suspend fun ensureDefaultsAndRefreshDueItems(nowEpochMs: Long): Int =
         withContext(ioDispatcher) {
@@ -140,6 +164,7 @@ class OfflineBuyListRepository(
                         storeName = resolvedStoreName,
                         imageUrl = trimmedImageUrl,
                         priceCents = draft.priceCents,
+                        targetPriceCents = draft.targetPriceCents,
                         currency = trimmedCurrency,
                         quantity = safeQuantity,
                         kind = draft.kind,
@@ -150,6 +175,12 @@ class OfflineBuyListRepository(
                         updatedAt = nowEpochMs,
                     )
                     buyItemDao.update(updated)
+                    recordSnapshotIfChanged(
+                        itemId = existing.id,
+                        priceCents = draft.priceCents,
+                        currency = trimmedCurrency,
+                        recordedAt = nowEpochMs,
+                    )
                     existing.id
                 } else {
                     val nextRank = (buyItemDao.getMaxPriorityRank() ?: -1) + 1
@@ -160,6 +191,7 @@ class OfflineBuyListRepository(
                         storeName = resolvedStoreName,
                         imageUrl = trimmedImageUrl,
                         priceCents = draft.priceCents,
+                        targetPriceCents = draft.targetPriceCents,
                         currency = trimmedCurrency,
                         quantity = safeQuantity,
                         kind = draft.kind,
@@ -172,7 +204,14 @@ class OfflineBuyListRepository(
                         createdAt = nowEpochMs,
                         updatedAt = nowEpochMs,
                     )
-                    buyItemDao.upsert(newEntity)
+                    val insertedId = buyItemDao.upsert(newEntity)
+                    recordSnapshotIfChanged(
+                        itemId = insertedId,
+                        priceCents = draft.priceCents,
+                        currency = trimmedCurrency,
+                        recordedAt = nowEpochMs,
+                    )
+                    insertedId
                 }
             }
         }
@@ -263,4 +302,265 @@ class OfflineBuyListRepository(
 
     override fun extractSharedUrl(sharedText: String?): String? =
         sharedText?.takeIf { it.isNotBlank() }?.let { coreBridge.extractUrlFromSharedText(it) }
+
+    override fun extractAllUrls(rawText: String): List<String> =
+        if (rawText.isBlank()) emptyList() else coreBridge.extractAllUrlsFromText(rawText)
+
+    override suspend fun refreshPricesBatch(
+        items: List<BuyItem>,
+        onProgress: (BatchPriceRefreshProgress) -> Unit,
+        nowEpochMs: Long,
+    ): BatchPriceRefreshProgress = withContext(ioDispatcher) {
+        val candidates = items.filter { it.url.isNotBlank() }
+        if (candidates.isEmpty()) {
+            val done = BatchPriceRefreshProgress(isRunning = false)
+            onProgress(done)
+            return@withContext done
+        }
+
+        val semaphore = Semaphore(3)
+        val mutex = Mutex()
+        var progress = BatchPriceRefreshProgress(isRunning = true, total = candidates.size)
+        onProgress(progress)
+
+        coroutineScope {
+            candidates.map { item ->
+                async {
+                    semaphore.withPermit {
+                        val preview = coreBridge.fetchProductPreviewFast(item.url).getOrNull()
+                        val newPrice = preview?.priceCents?.takeIf { it > 0L }
+                        var updated = false
+                        var dropped = false
+                        var targetHit = false
+
+                        if (preview != null && newPrice != null) {
+                            val previousPrice = item.priceCents
+                            val currentEntity = buyItemDao.getById(item.id)
+                            if (currentEntity != null) {
+                                val nextEntity = currentEntity.copy(
+                                    priceCents = newPrice,
+                                    currency = preview.currency.ifBlank { currentEntity.currency },
+                                    imageUrl = currentEntity.imageUrl ?: preview.imageUrl,
+                                    updatedAt = nowEpochMs,
+                                )
+                                buyItemDao.update(nextEntity)
+                                recordSnapshotIfChanged(
+                                    itemId = item.id,
+                                    priceCents = newPrice,
+                                    currency = nextEntity.currency,
+                                    recordedAt = nowEpochMs,
+                                )
+                                updated = true
+                                if (previousPrice != null && newPrice < previousPrice) {
+                                    dropped = true
+                                }
+                                val target = currentEntity.targetPriceCents
+                                if (target != null && newPrice <= target) {
+                                    targetHit = true
+                                }
+                            }
+                        }
+
+                        mutex.withLock {
+                            progress = progress.copy(
+                                completed = progress.completed + 1,
+                                updatedCount = progress.updatedCount + if (updated) 1 else 0,
+                                priceDropsCount = progress.priceDropsCount + if (dropped) 1 else 0,
+                                targetHitsCount = progress.targetHitsCount + if (targetHit) 1 else 0,
+                                failedCount = progress.failedCount + if (!updated) 1 else 0,
+                            )
+                            onProgress(progress)
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val finalProgress = progress.copy(isRunning = false)
+        onProgress(finalProgress)
+        finalProgress
+    }
+
+    override suspend fun importUrlsBatch(
+        urls: List<String>,
+        onProgress: (completed: Int, total: Int) -> Unit,
+        nowEpochMs: Long,
+    ): Int = withContext(ioDispatcher) {
+        val uniqueUrls = urls.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (uniqueUrls.isEmpty()) return@withContext 0
+
+        val semaphore = Semaphore(3)
+        val mutex = Mutex()
+        var completed = 0
+        var importedCount = 0
+        onProgress(0, uniqueUrls.size)
+
+        coroutineScope {
+            uniqueUrls.map { rawUrl ->
+                async {
+                    semaphore.withPermit {
+                        val preview = coreBridge.fetchProductPreviewFast(rawUrl).getOrNull()
+                        val normalized = preview?.normalizedUrl?.ifBlank { rawUrl }
+                            ?: coreBridge.normalizeProductUrl(rawUrl)
+                            ?: rawUrl
+                        val store = preview?.storeName?.ifBlank { coreBridge.detectStoreName(normalized) }
+                            ?: coreBridge.detectStoreName(normalized)
+                        val title = preview?.title?.takeIf { it.isNotBlank() }
+                            ?: store.ifBlank { "Produto importado" }
+
+                        val saved = runCatching {
+                            saveItem(
+                                draft = BuyItemDraft(
+                                    title = title,
+                                    url = normalized,
+                                    storeName = store,
+                                    imageUrl = preview?.imageUrl,
+                                    priceCents = preview?.priceCents,
+                                    currency = preview?.currency ?: "BRL",
+                                    kind = ItemKind.NEED,
+                                ),
+                                nowEpochMs = nowEpochMs,
+                            )
+                        }.isSuccess
+
+                        mutex.withLock {
+                            completed += 1
+                            if (saved) importedCount += 1
+                            onProgress(completed, uniqueUrls.size)
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+
+        importedCount
+    }
+
+    private suspend fun recordSnapshotIfChanged(
+        itemId: Long,
+        priceCents: Long?,
+        currency: String,
+        recordedAt: Long,
+    ) {
+        val dao = priceSnapshotDao ?: return
+        val validPrice = priceCents?.takeIf { it > 0L } ?: return
+        val latest = dao.getLatestForItem(itemId)
+        if (latest == null || latest.priceCents != validPrice) {
+            dao.insert(
+                PriceSnapshotEntity(
+                    itemId = itemId,
+                    priceCents = validPrice,
+                    currency = currency,
+                    recordedAt = recordedAt,
+                ),
+            )
+        }
+    }
+
+    override fun simulateBudget(
+        budgetCents: Long,
+        strategy: BudgetStrategy,
+        items: List<BuyItem>,
+    ): BudgetSimulation = coreBridge.simulateBudget(budgetCents, strategy, items)
+
+    override fun computeMonthlyRecurringCostCents(items: List<BuyItem>): Long =
+        coreBridge.computeMonthlyRecurringCostCents(items)
+
+    override suspend fun exportBackupJson(nowEpochMs: Long): String = withContext(ioDispatcher) {
+        val categories = categoryDao.observeAll().first().map { it.toModel() }
+        val active = buyItemDao.observeActiveQueue().first().map { it.toModel() }
+        val recurring = buyItemDao.observeBoughtRecurring().first().map { it.toModel() }
+        val history = buyItemDao.observeBoughtHistory().first().map { it.toModel() }
+        val allItems = (active + recurring + history).distinctBy { it.id }
+        val snapshots = priceSnapshotDao?.getAllSnapshot()?.map { it.toModel() }.orEmpty()
+
+        BuyListBackupManager.encodeToJson(
+            BuyListBackupPayload(
+                exportedAtMs = nowEpochMs,
+                categories = categories,
+                items = allItems,
+                priceSnapshots = snapshots,
+            ),
+        )
+    }
+
+    override suspend fun importBackupJson(rawJson: String): Result<Int> = withContext(ioDispatcher) {
+        val payload = BuyListBackupManager.decodeFromJson(rawJson).getOrElse {
+            return@withContext Result.failure(it)
+        }
+        runCatching {
+            transactionRunner.run {
+                val existingCategories = categoryDao.observeAll().first()
+                val categoryIdMap = mutableMapOf<Long, Long>()
+
+                payload.categories.forEach { cat ->
+                    val existing = existingCategories.firstOrNull {
+                        it.name.equals(cat.name, ignoreCase = true)
+                    }
+                    val targetId = existing?.id ?: categoryDao.upsert(
+                        CategoryEntity(
+                            name = cat.name,
+                            iconName = cat.iconName,
+                            colorHex = cat.colorHex,
+                            sortOrder = cat.sortOrder,
+                        ),
+                    )
+                    if (cat.id != 0L) {
+                        categoryIdMap[cat.id] = targetId
+                    }
+                }
+
+                val itemIdMap = mutableMapOf<Long, Long>()
+                var rank = (buyItemDao.getMaxPriorityRank() ?: -1) + 1
+                payload.items.forEach { item ->
+                    val mappedCategoryId = item.categoryId?.let { categoryIdMap[it] }
+                    val insertedId = buyItemDao.upsert(
+                        BuyItemEntity(
+                            id = 0L,
+                            title = item.title,
+                            url = item.url,
+                            storeName = item.storeName,
+                            imageUrl = item.imageUrl,
+                            priceCents = item.priceCents,
+                            targetPriceCents = item.targetPriceCents,
+                            currency = item.currency,
+                            quantity = item.quantity.coerceIn(1, 999),
+                            kind = item.kind,
+                            categoryId = mappedCategoryId,
+                            priorityRank = rank++,
+                            status = item.status,
+                            recurrenceMode = item.recurrenceMode,
+                            recurrenceIntervalDays = item.recurrenceIntervalDays,
+                            lastBoughtAt = item.lastBoughtAt,
+                            nextDueAt = item.nextDueAt,
+                            notes = item.notes,
+                            createdAt = item.createdAt,
+                            updatedAt = item.updatedAt,
+                        ),
+                    )
+                    if (item.id != 0L) {
+                        itemIdMap[item.id] = insertedId
+                    }
+                }
+
+                val dao = priceSnapshotDao
+                if (dao != null && payload.priceSnapshots.isNotEmpty()) {
+                    val mappedSnapshots = payload.priceSnapshots.mapNotNull { snap ->
+                        val newItemId = itemIdMap[snap.itemId] ?: return@mapNotNull null
+                        PriceSnapshotEntity(
+                            itemId = newItemId,
+                            priceCents = snap.priceCents,
+                            currency = snap.currency,
+                            recordedAt = snap.recordedAt,
+                        )
+                    }
+                    if (mappedSnapshots.isNotEmpty()) {
+                        dao.insertAll(mappedSnapshots)
+                    }
+                }
+
+                payload.items.size
+            }
+        }
+    }
 }

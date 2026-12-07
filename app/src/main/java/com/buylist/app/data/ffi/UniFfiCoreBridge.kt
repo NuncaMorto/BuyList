@@ -1,5 +1,8 @@
 package com.buylist.app.data.ffi
 
+import com.buylist.app.model.BudgetSimulation
+import com.buylist.app.model.BudgetStrategy
+import com.buylist.app.model.BuyItem
 import com.buylist.app.model.ItemKind
 import com.buylist.app.model.ItemStatus
 import com.buylist.app.model.LinkPreviewResult
@@ -9,19 +12,25 @@ import com.buylist.app.share.SharedTextHints
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import uniffi.buylist_core.BudgetItemInput as FfiBudgetItemInput
+import uniffi.buylist_core.BudgetStrategy as FfiBudgetStrategy
 import uniffi.buylist_core.ItemKind as FfiItemKind
 import uniffi.buylist_core.ItemStatus as FfiItemStatus
 import uniffi.buylist_core.ProductPreview as FfiProductPreview
 import uniffi.buylist_core.RecurrenceMode as FfiRecurrenceMode
 import uniffi.buylist_core.RecurrenceTransition as FfiRecurrenceTransition
+import uniffi.buylist_core.RecurringCostInput as FfiRecurringCostInput
+import uniffi.buylist_core.computeMonthlyRecurringCostCents as ffiComputeMonthlyRecurringCostCents
 import uniffi.buylist_core.computeOnDepleted as ffiComputeOnDepleted
 import uniffi.buylist_core.computeOnMarkBought as ffiComputeOnMarkBought
 import uniffi.buylist_core.detectStoreName as ffiDetectStoreName
+import uniffi.buylist_core.extractAllUrlsFromText as ffiExtractAllUrlsFromText
 import uniffi.buylist_core.extractUrlFromSharedText as ffiExtractUrlFromSharedText
 import uniffi.buylist_core.fetchProductPreview as ffiFetchProductPreview
 import uniffi.buylist_core.isRecurringDue as ffiIsRecurringDue
 import uniffi.buylist_core.normalizeProductUrl as ffiNormalizeProductUrl
 import uniffi.buylist_core.parseProductHtml as ffiParseProductHtml
+import uniffi.buylist_core.simulateBudget as ffiSimulateBudget
 
 data class RecurrenceTransitionResult(
     val nextStatus: ItemStatus,
@@ -31,8 +40,12 @@ data class RecurrenceTransitionResult(
 
 interface CoreBridge {
     suspend fun fetchProductPreview(rawUrlOrSharedText: String): Result<LinkPreviewResult>
+    suspend fun fetchProductPreviewFast(rawUrlOrSharedText: String): Result<LinkPreviewResult> =
+        fetchProductPreview(rawUrlOrSharedText)
     suspend fun parseProductHtml(url: String, html: String): Result<LinkPreviewResult>
     fun extractUrlFromSharedText(sharedText: String): String?
+    fun extractAllUrlsFromText(rawText: String): List<String> =
+        listOfNotNull(extractUrlFromSharedText(rawText))
     fun normalizeProductUrl(rawInput: String): String?
     fun detectStoreName(url: String): String
     fun computeOnMarkBought(
@@ -52,6 +65,15 @@ interface CoreBridge {
         nextDueAtMs: Long?,
         nowEpochMs: Long,
     ): Boolean
+
+    fun simulateBudget(
+        budgetCents: Long,
+        strategy: BudgetStrategy,
+        items: List<BuyItem>,
+    ): BudgetSimulation = fallbackSimulateBudget(budgetCents, strategy, items)
+
+    fun computeMonthlyRecurringCostCents(items: List<BuyItem>): Long =
+        fallbackComputeMonthlyRecurringCostCents(items)
 }
 
 class UniFfiCoreBridge(
@@ -104,6 +126,13 @@ class UniFfiCoreBridge(
             }
         }
 
+    override suspend fun fetchProductPreviewFast(rawUrlOrSharedText: String): Result<LinkPreviewResult> =
+        withContext(ioDispatcher) {
+            runCatching {
+                ffiFetchProductPreview(rawUrlOrSharedText).toModel()
+            }
+        }
+
     override suspend fun parseProductHtml(url: String, html: String): Result<LinkPreviewResult> =
         withContext(ioDispatcher) {
             runCatching {
@@ -113,6 +142,9 @@ class UniFfiCoreBridge(
 
     override fun extractUrlFromSharedText(sharedText: String): String? =
         ffiExtractUrlFromSharedText(sharedText)
+
+    override fun extractAllUrlsFromText(rawText: String): List<String> =
+        ffiExtractAllUrlsFromText(rawText)
 
     override fun normalizeProductUrl(rawInput: String): String? =
         runCatching { ffiNormalizeProductUrl(rawInput) }.getOrNull()
@@ -160,7 +192,136 @@ class UniFfiCoreBridge(
             nextDueAtMs = nextDueAtMs,
             nowEpochMs = nowEpochMs,
         )
+
+    override fun simulateBudget(
+        budgetCents: Long,
+        strategy: BudgetStrategy,
+        items: List<BuyItem>,
+    ): BudgetSimulation {
+        val inputs = items.map { item ->
+            val unit = item.priceCents ?: 0L
+            val total = if (unit > 0L && item.currency.equals("BRL", ignoreCase = true)) {
+                unit * item.quantity.coerceAtLeast(1)
+            } else {
+                0L
+            }
+            FfiBudgetItemInput(
+                id = item.id,
+                totalPriceCents = total,
+                kind = item.kind.toFfi(),
+                priorityRank = item.priorityRank,
+            )
+        }
+        val res = ffiSimulateBudget(
+            budgetCents = budgetCents,
+            strategy = strategy.toFfi(),
+            items = inputs,
+        )
+        return BudgetSimulation(
+            budgetCents = budgetCents,
+            strategy = strategy,
+            includedIds = res.includedIds.toSet(),
+            excludedIds = res.excludedIds.toSet(),
+            spentCents = res.spentCents,
+            remainingCents = res.remainingCents,
+            utilizationRatio = res.utilizationRatio,
+        )
+    }
+
+    override fun computeMonthlyRecurringCostCents(items: List<BuyItem>): Long {
+        val inputs = items.mapNotNull { item ->
+            val unit = item.priceCents?.takeIf { it > 0L } ?: return@mapNotNull null
+            val interval = item.recurrenceIntervalDays?.takeIf { it > 0 } ?: return@mapNotNull null
+            if (!item.currency.equals("BRL", ignoreCase = true)) return@mapNotNull null
+            FfiRecurringCostInput(
+                unitPriceCents = unit,
+                quantity = item.quantity.coerceAtLeast(1),
+                intervalDays = interval.toUInt(),
+            )
+        }
+        return ffiComputeMonthlyRecurringCostCents(inputs)
+    }
 }
+
+internal fun BudgetStrategy.toFfi(): FfiBudgetStrategy = when (this) {
+    BudgetStrategy.PRIORITY_ORDER -> FfiBudgetStrategy.PRIORITY_ORDER
+    BudgetStrategy.ESSENTIALS_FIRST -> FfiBudgetStrategy.ESSENTIALS_FIRST
+    BudgetStrategy.MAX_ITEMS -> FfiBudgetStrategy.MAX_ITEMS
+}
+
+internal fun fallbackSimulateBudget(
+    budgetCents: Long,
+    strategy: BudgetStrategy,
+    items: List<BuyItem>,
+): BudgetSimulation {
+    if (budgetCents <= 0L) {
+        return BudgetSimulation(
+            budgetCents = budgetCents,
+            strategy = strategy,
+            includedIds = emptySet(),
+            excludedIds = items.map { it.id }.toSet(),
+            spentCents = 0L,
+            remainingCents = 0L,
+            utilizationRatio = 0f,
+        )
+    }
+    val sorted = when (strategy) {
+        BudgetStrategy.PRIORITY_ORDER -> items.sortedBy { it.priorityRank }
+        BudgetStrategy.ESSENTIALS_FIRST -> items.sortedWith(
+            compareBy<BuyItem> {
+                when (it.kind) {
+                    ItemKind.RECURRING -> 0
+                    ItemKind.NEED -> 1
+                    ItemKind.WANT -> 2
+                }
+            }.thenBy { it.priorityRank },
+        )
+        BudgetStrategy.MAX_ITEMS -> items.sortedWith(
+            compareBy<BuyItem> {
+                val unit = it.priceCents ?: 0L
+                if (unit > 0L && it.currency.equals("BRL", ignoreCase = true)) {
+                    unit * it.quantity.coerceAtLeast(1)
+                } else {
+                    0L
+                }
+            }.thenBy { it.priorityRank },
+        )
+    }
+    var spent = 0L
+    val included = linkedSetOf<Long>()
+    val excluded = linkedSetOf<Long>()
+    for (item in sorted) {
+        val unit = item.priceCents ?: 0L
+        val price = if (unit > 0L && item.currency.equals("BRL", ignoreCase = true)) {
+            unit * item.quantity.coerceAtLeast(1)
+        } else {
+            0L
+        }
+        if (price > 0L && spent + price <= budgetCents) {
+            spent += price
+            included.add(item.id)
+        } else {
+            excluded.add(item.id)
+        }
+    }
+    return BudgetSimulation(
+        budgetCents = budgetCents,
+        strategy = strategy,
+        includedIds = included,
+        excludedIds = excluded,
+        spentCents = spent,
+        remainingCents = (budgetCents - spent).coerceAtLeast(0L),
+        utilizationRatio = (spent.toDouble() / budgetCents.toDouble()).toFloat().coerceIn(0f, 1f),
+    )
+}
+
+internal fun fallbackComputeMonthlyRecurringCostCents(items: List<BuyItem>): Long =
+    items.sumOf { item ->
+        val unit = item.priceCents?.takeIf { it > 0L } ?: return@sumOf 0L
+        val interval = item.recurrenceIntervalDays?.takeIf { it > 0 } ?: return@sumOf 0L
+        if (!item.currency.equals("BRL", ignoreCase = true)) return@sumOf 0L
+        (unit * item.quantity.coerceAtLeast(1) * 30L) / interval.toLong()
+    }
 
 internal fun ItemKind.toFfi(): FfiItemKind = when (this) {
     ItemKind.RECURRING -> FfiItemKind.RECURRING

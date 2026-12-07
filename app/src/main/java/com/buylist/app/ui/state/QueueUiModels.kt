@@ -3,9 +3,14 @@ package com.buylist.app.ui.state
 import androidx.compose.runtime.Immutable
 import com.buylist.app.data.preferences.ColorSchemeMode
 import com.buylist.app.data.update.AppUpdateState
+import com.buylist.app.model.BatchPriceRefreshProgress
+import com.buylist.app.model.BudgetSimulation
+import com.buylist.app.model.BudgetStrategy
 import com.buylist.app.model.BuyItem
 import com.buylist.app.model.Category
 import com.buylist.app.model.ItemKind
+import com.buylist.app.model.PriceSnapshot
+import com.buylist.app.model.QueueSortMode
 import com.buylist.app.model.RecurrenceMode
 
 enum class AppTab {
@@ -50,6 +55,7 @@ data class AddEditSheetState(
     val storeName: String = "",
     val imageUrl: String? = null,
     val priceInput: String = "",
+    val targetPriceInput: String = "",
     val currency: String = "BRL",
     val quantity: Int = 1,
     val kind: ItemKind = ItemKind.NEED,
@@ -66,11 +72,20 @@ data class AddEditSheetState(
 }
 
 @Immutable
+data class BatchImportSheetState(
+    val isImporting: Boolean = false,
+    val completed: Int = 0,
+    val total: Int = 0,
+)
+
+@Immutable
 data class MainUiState(
     val activeTab: AppTab = AppTab.QUEUE,
     val stockSubTab: StockSubTab = StockSubTab.IN_STOCK,
     val selectedKind: ItemKind? = null,
     val selectedCategoryId: Long? = null,
+    val searchQuery: String = "",
+    val sortMode: QueueSortMode = QueueSortMode.MANUAL_PRIORITY,
     val visibleQueueItems: List<BuyItem> = emptyList(),
     val fullQueueOrderIds: List<Long> = emptyList(),
     val totalQueueCount: Int = 0,
@@ -78,6 +93,13 @@ data class MainUiState(
     val boughtHistoryItems: List<BuyItem> = emptyList(),
     val categories: List<Category> = emptyList(),
     val financialSummary: QueueFinancialSummary = QueueFinancialSummary(),
+    val monthlyBudgetCents: Long? = null,
+    val budgetStrategy: BudgetStrategy = BudgetStrategy.PRIORITY_ORDER,
+    val budgetSimulation: BudgetSimulation? = null,
+    val monthlyRecurringCostCents: Long = 0L,
+    val priceSnapshotsByItemId: Map<Long, List<PriceSnapshot>> = emptyMap(),
+    val priceRefreshProgress: BatchPriceRefreshProgress = BatchPriceRefreshProgress(),
+    val batchImportState: BatchImportSheetState? = null,
     val sheetState: AddEditSheetState? = null,
     val colorSchemeMode: ColorSchemeMode = ColorSchemeMode.STATIC_EMERALD,
     val hideQueueTotal: Boolean = false,
@@ -87,7 +109,8 @@ data class MainUiState(
     val filteredSubtotalCents: Long get() = financialSummary.primaryBrlCents
     val pricedItemCount: Int get() = financialSummary.pricedItemCount
     val totalVisibleCount: Int get() = financialSummary.totalVisibleCount
-    val hasActiveFilter: Boolean get() = selectedKind != null || selectedCategoryId != null
+    val hasActiveFilter: Boolean
+        get() = selectedKind != null || selectedCategoryId != null || searchQuery.isNotBlank()
 }
 
 sealed interface UiEffect {

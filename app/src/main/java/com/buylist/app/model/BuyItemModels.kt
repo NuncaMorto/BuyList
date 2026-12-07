@@ -33,6 +33,7 @@ data class BuyItem(
     val storeName: String,
     val imageUrl: String?,
     val priceCents: Long?,
+    val targetPriceCents: Long? = null,
     val currency: String = "BRL",
     val quantity: Int = 1,
     val kind: ItemKind,
@@ -55,6 +56,7 @@ data class BuyItemDraft(
     val storeName: String,
     val imageUrl: String?,
     val priceCents: Long?,
+    val targetPriceCents: Long? = null,
     val currency: String = "BRL",
     val quantity: Int = 1,
     val kind: ItemKind = ItemKind.NEED,
@@ -74,3 +76,24 @@ data class LinkPreviewResult(
     val extractionSource: String = "url_only",
     val isPartial: Boolean = true,
 )
+
+data class PriceSnapshot(
+    val id: Long = 0,
+    val itemId: Long,
+    val priceCents: Long,
+    val currency: String = "BRL",
+    val recordedAt: Long,
+)
+
+data class BatchPriceRefreshProgress(
+    val isRunning: Boolean = false,
+    val completed: Int = 0,
+    val total: Int = 0,
+    val updatedCount: Int = 0,
+    val priceDropsCount: Int = 0,
+    val targetHitsCount: Int = 0,
+    val failedCount: Int = 0,
+) {
+    val fraction: Float
+        get() = if (total <= 0) 0f else (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+}

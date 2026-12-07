@@ -51,6 +51,7 @@ object AppDataGraph {
                     buyItemDao = db.buyItemDao(),
                     categoryDao = db.categoryDao(),
                     coreBridge = bridge,
+                    priceSnapshotDao = db.priceSnapshotDao(),
                     transactionRunner = object : TransactionRunner {
                         override suspend fun <T> run(block: suspend () -> T): T =
                             db.withTransaction { block() }

@@ -1,4 +1,5 @@
 pub mod adapters;
+pub mod budget;
 pub mod domain;
 pub mod fetcher;
 pub mod parser;
@@ -65,6 +66,11 @@ pub fn extract_url_from_shared_text(shared_text: String) -> Option<String> {
 }
 
 #[uniffi::export]
+pub fn extract_all_urls_from_text(raw_text: String) -> Vec<String> {
+    url_cleaner::extract_all_urls_from_text(&raw_text)
+}
+
+#[uniffi::export]
 pub fn normalize_product_url(raw_input: String) -> Result<String, CoreError> {
     url_cleaner::normalize_product_url(&raw_input)
 }
@@ -116,6 +122,24 @@ pub fn is_recurring_due(
     now_epoch_ms: i64,
 ) -> bool {
     domain::is_recurring_due(status, recurrence_mode, next_due_at_ms, now_epoch_ms)
+}
+
+pub use budget::{
+    BudgetItemInput, BudgetSimulationResult, BudgetStrategy, RecurringCostInput,
+};
+
+#[uniffi::export]
+pub fn simulate_budget(
+    budget_cents: i64,
+    strategy: BudgetStrategy,
+    items: Vec<BudgetItemInput>,
+) -> BudgetSimulationResult {
+    budget::simulate_budget(budget_cents, strategy, items)
+}
+
+#[uniffi::export]
+pub fn compute_monthly_recurring_cost_cents(items: Vec<RecurringCostInput>) -> i64 {
+    budget::compute_monthly_recurring_cost_cents(items)
 }
 
 #[cfg(test)]

@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,6 +71,9 @@ import com.buylist.app.data.update.AppUpdateState
 import com.buylist.app.model.Category
 import com.buylist.app.ui.theme.BuyListIcons
 import com.buylist.app.ui.theme.BuyListPrimaryLight
+import com.buylist.app.ui.theme.IndigoPrimaryLight
+import com.buylist.app.ui.theme.RosePrimaryLight
+import com.buylist.app.ui.theme.TerracottaPrimaryLight
 import com.buylist.app.ui.theme.parseCategoryColor
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,6 +92,10 @@ fun SettingsScreen(
     onCheckForUpdates: () -> Unit,
     onDownloadAndInstallUpdate: (AppReleaseInfo) -> Unit,
     onResumePendingInstall: () -> Unit,
+    onExportBackupJson: ((String) -> Unit) -> Unit = {},
+    onImportBackupJson: (String) -> Unit = {},
+    onShareQueueText: () -> String = { "" },
+    onOpenExpressiveLab: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -95,6 +104,36 @@ fun SettingsScreen(
 
     var showCreateCategoryDialog by remember { mutableStateOf(false) }
     var categoryPendingDelete by remember { mutableStateOf<Category?>(null) }
+    var pendingExportJson by remember { mutableStateOf<String?>(null) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val json = pendingExportJson
+        pendingExportJson = null
+        if (uri != null && json != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val content = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                }
+            }.getOrNull()
+            if (!content.isNullOrBlank()) {
+                onImportBackupJson(content)
+            }
+        }
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         onResumePendingInstall()
@@ -152,6 +191,30 @@ fun SettingsScreen(
                         onClick = { onSelectColorSchemeMode(ColorSchemeMode.STATIC_EMERALD) },
                     )
                     ColorSchemeOptionRow(
+                        title = "Terracotta Editorial",
+                        description = "Tons quentes inspirados em cerâmica e papel",
+                        swatchColor = TerracottaPrimaryLight,
+                        selected = colorSchemeMode == ColorSchemeMode.STATIC_TERRACOTTA,
+                        enabled = true,
+                        onClick = { onSelectColorSchemeMode(ColorSchemeMode.STATIC_TERRACOTTA) },
+                    )
+                    ColorSchemeOptionRow(
+                        title = "Indigo Minimal",
+                        description = "Azul profundo e contraste limpo",
+                        swatchColor = IndigoPrimaryLight,
+                        selected = colorSchemeMode == ColorSchemeMode.STATIC_INDIGO,
+                        enabled = true,
+                        onClick = { onSelectColorSchemeMode(ColorSchemeMode.STATIC_INDIGO) },
+                    )
+                    ColorSchemeOptionRow(
+                        title = "Rose Expressive",
+                        description = "Paleta vibrante com alto contraste expressivo",
+                        swatchColor = RosePrimaryLight,
+                        selected = colorSchemeMode == ColorSchemeMode.STATIC_ROSE,
+                        enabled = true,
+                        onClick = { onSelectColorSchemeMode(ColorSchemeMode.STATIC_ROSE) },
+                    )
+                    ColorSchemeOptionRow(
                         title = "Cores do sistema (Material You)",
                         description = if (dynamicSupported) {
                             "Acompanha automaticamente o papel de parede do sistema"
@@ -197,6 +260,112 @@ fun SettingsScreen(
                             checked = hideQueueTotal,
                             onCheckedChange = { onToggleHideQueueTotal() },
                         )
+                    }
+                }
+            }
+
+            // Section 1.5: Backup, Share & Expressive Lab
+            item(key = "section_backup_and_lab") {
+                SettingsSectionCard(
+                    title = "Backup & Portabilidade",
+                    subtitle = "Exporte seus dados offline em JSON ou compartilhe sua fila",
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                onExportBackupJson { json ->
+                                    pendingExportJson = json
+                                    exportBackupLauncher.launch("buylist-backup.json")
+                                }
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Exportar JSON", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                importBackupLauncher.launch(arrayOf("application/json", "text/*"))
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Importar JSON", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val text = onShareQueueText()
+                            if (text.isNotBlank()) {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                }
+                                runCatching {
+                                    context.startActivity(
+                                        Intent.createChooser(sendIntent, "Compartilhar fila BuyList"),
+                                    )
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = BuyListIcons.OpenExternal,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Compartilhar fila (WhatsApp / Texto)")
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenExpressiveLab)
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "Lab Material 3 Expressive",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Teste MaterialShapes, WavyProgress, LoadingIndicator e paletas ao vivo",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        FilledTonalButton(
+                            onClick = onOpenExpressiveLab,
+                            shape = CircleShape,
+                        ) {
+                            Icon(
+                                imageVector = BuyListIcons.Sparkle,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Abrir")
+                        }
                     }
                 }
             }

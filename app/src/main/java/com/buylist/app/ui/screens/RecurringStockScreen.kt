@@ -66,6 +66,8 @@ fun RecurringStockScreen(
     selectedSubTab: StockSubTab,
     boughtRecurringItems: List<BuyItem>,
     boughtHistoryItems: List<BuyItem>,
+    monthlyRecurringCostCents: Long = 0L,
+    hideTotal: Boolean = false,
     listState: LazyListState,
     onSelectSubTab: (StockSubTab) -> Unit,
     onMarkDepleted: (BuyItem) -> Unit,
@@ -112,6 +114,50 @@ fun RecurringStockScreen(
 
         when (selectedSubTab) {
             StockSubTab.IN_STOCK -> {
+                if (monthlyRecurringCostCents > 0L) {
+                    item(key = "monthly_recurring_cost_card") {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Custo fixo mensal estimado",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+                                    )
+                                    Text(
+                                        text = if (hideTotal) {
+                                            "R$ ••••• / mês"
+                                        } else {
+                                            "${formatPrice(monthlyRecurringCostCents, "BRL")} / mês"
+                                        },
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = BuyListIcons.RecurringCycle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(28.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (boughtRecurringItems.isEmpty()) {
                     item(key = "empty_in_stock") {
                         EmptyStockCard(

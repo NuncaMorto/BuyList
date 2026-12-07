@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -44,6 +46,7 @@ import coil3.compose.AsyncImage
 import com.buylist.app.model.BuyItem
 import com.buylist.app.model.Category
 import com.buylist.app.model.ItemKind
+import com.buylist.app.model.PriceSnapshot
 import com.buylist.app.ui.theme.BuyListIcons
 import com.buylist.app.ui.theme.ItemKindShapeBadge
 import com.buylist.app.ui.theme.LocalItemKindColors
@@ -116,6 +119,9 @@ fun BuyItemCard(
     onEdit: () -> Unit,
     onMarkBought: () -> Unit,
     modifier: Modifier = Modifier,
+    budgetFit: Boolean? = null,
+    showDragHandle: Boolean = true,
+    priceSnapshots: List<PriceSnapshot> = emptyList(),
 ) {
     val context = LocalContext.current
     val kindColors = LocalItemKindColors.current.forKind(item.kind)
@@ -146,11 +152,16 @@ fun BuyItemCard(
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "cardContainer",
     )
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (budgetFit == false && !isDragging) 0.56f else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "cardBudgetAlpha",
+    )
     val borderColor by animateColorAsState(
-        targetValue = if (isDragging) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-        } else {
-            Color.Transparent
+        targetValue = when {
+            isDragging -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+            budgetFit == true -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            else -> Color.Transparent
         },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "cardBorder",
@@ -158,12 +169,14 @@ fun BuyItemCard(
 
     Surface(
         onClick = onEdit,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(cardAlpha),
         shape = cardShape,
         color = containerColor,
         shadowElevation = elevation,
         tonalElevation = tonalElevation,
-        border = if (isDragging) BorderStroke(1.5.dp, borderColor) else null,
+        border = if (isDragging || budgetFit == true) BorderStroke(1.5.dp, borderColor) else null,
     ) {
         Column(
             modifier = Modifier
@@ -287,6 +300,22 @@ fun BuyItemCard(
                             }
                         }
 
+                        if (budgetFit == true) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    text = "No orçamento",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+
                         if (item.storeName.isNotBlank()) {
                             Surface(
                                 shape = CircleShape,
@@ -332,18 +361,74 @@ fun BuyItemCard(
             ) {
                 val safeQuantity = item.quantity.coerceAtLeast(1)
                 val lineTotalCents = item.priceCents?.let { it * safeQuantity }
+                val deltaPct = computePriceDeltaPercent(priceSnapshots)
+                val targetHit = item.targetPriceCents != null &&
+                    item.priceCents != null &&
+                    item.priceCents <= item.targetPriceCents
                 Column(modifier = Modifier.weight(1f, fill = false)) {
-                    Text(
-                        text = formatPrice(lineTotalCents, item.currency),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = if (lineTotalCents != null) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = formatPrice(lineTotalCents, item.currency),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = if (lineTotalCents != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (priceSnapshots.size >= 2) {
+                            PriceSparkline(snapshots = priceSnapshots)
+                        }
+                    }
+                    if (deltaPct != null || targetHit) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (deltaPct != null) {
+                                val dropped = deltaPct < 0
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (dropped) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    },
+                                ) {
+                                    Text(
+                                        text = if (dropped) "$deltaPct%" else "+$deltaPct%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (dropped) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        },
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                            if (targetHit) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                ) {
+                                    Text(
+                                        text = "Alvo!",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (safeQuantity > 1 && item.priceCents != null) {
                         Text(
                             text = "$safeQuantity × ${formatPrice(item.priceCents, item.currency)}",
@@ -395,19 +480,21 @@ fun BuyItemCard(
                         )
                     }
 
-                    Box(
-                        modifier = dragHandleModifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = BuyListIcons.DragIndicator,
-                            contentDescription = "Arrastar para reordenar",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
+                    if (showDragHandle) {
+                        Box(
+                            modifier = dragHandleModifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = BuyListIcons.DragIndicator,
+                                contentDescription = "Arrastar para reordenar",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }

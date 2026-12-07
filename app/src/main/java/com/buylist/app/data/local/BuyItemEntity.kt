@@ -33,6 +33,7 @@ data class BuyItemEntity(
     val storeName: String,
     val imageUrl: String?,
     val priceCents: Long?,
+    val targetPriceCents: Long? = null,
     val currency: String = "BRL",
     @ColumnInfo(defaultValue = "1")
     val quantity: Int = 1,

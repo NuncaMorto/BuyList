@@ -3,6 +3,7 @@ package com.buylist.app.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.buylist.app.data.backup.BuyListBackupManager
 import com.buylist.app.data.preferences.AppPreferencesRepository
 import com.buylist.app.data.preferences.ColorSchemeMode
 import com.buylist.app.data.preferences.InMemoryAppPreferencesRepository
@@ -11,13 +12,18 @@ import com.buylist.app.data.update.AppUpdateManager
 import com.buylist.app.data.update.NoOpAppUpdateManager
 import com.buylist.app.domain.BuyListRepository
 import com.buylist.app.domain.SharedLinkHolder
+import com.buylist.app.model.BatchPriceRefreshProgress
+import com.buylist.app.model.BudgetStrategy
 import com.buylist.app.model.BuyItem
 import com.buylist.app.model.BuyItemDraft
 import com.buylist.app.model.Category
 import com.buylist.app.model.ItemKind
+import com.buylist.app.model.PriceSnapshot
+import com.buylist.app.model.QueueSortMode
 import com.buylist.app.model.RecurrenceMode
 import com.buylist.app.ui.state.AddEditSheetState
 import com.buylist.app.ui.state.AppTab
+import com.buylist.app.ui.state.BatchImportSheetState
 import com.buylist.app.ui.state.CurrencyTotal
 import com.buylist.app.ui.state.KindBreakdown
 import com.buylist.app.ui.state.MainUiState
@@ -46,7 +52,11 @@ private data class FilterAndUiControls(
     val stockSubTab: StockSubTab = StockSubTab.IN_STOCK,
     val selectedKind: ItemKind? = null,
     val selectedCategoryId: Long? = null,
+    val searchQuery: String = "",
+    val sortMode: QueueSortMode = QueueSortMode.MANUAL_PRIORITY,
     val sheetState: AddEditSheetState? = null,
+    val batchImportState: BatchImportSheetState? = null,
+    val priceRefreshProgress: BatchPriceRefreshProgress = BatchPriceRefreshProgress(),
 )
 
 class MainViewModel(
@@ -71,12 +81,14 @@ class MainViewModel(
         repository.observeBoughtRecurringItems(),
         repository.observeBoughtHistory(),
         repository.observeCategories(),
-    ) { queue, boughtRecurring, boughtHistory, categories ->
+        repository.observePriceSnapshots(),
+    ) { queue, boughtRecurring, boughtHistory, categories, priceSnapshots ->
         RepoSnapshot(
             queue = queue,
             boughtRecurring = boughtRecurring,
             boughtHistory = boughtHistory,
             categories = categories,
+            priceSnapshots = priceSnapshots,
         )
     }
 
@@ -97,19 +109,54 @@ class MainViewModel(
             repo.queue
         }
 
-        val visibleQueue = orderedQueue.filter { item ->
+        val query = ui.searchQuery.trim()
+        val filteredQueue = orderedQueue.filter { item ->
             val kindOk = ui.selectedKind == null || item.kind == ui.selectedKind
             val categoryOk = ui.selectedCategoryId == null || item.categoryId == ui.selectedCategoryId
-            kindOk && categoryOk
+            val searchOk = query.isEmpty() ||
+                item.title.contains(query, ignoreCase = true) ||
+                item.storeName.contains(query, ignoreCase = true) ||
+                (item.notes?.contains(query, ignoreCase = true) == true)
+            kindOk && categoryOk && searchOk
+        }
+
+        val visibleQueue = when (ui.sortMode) {
+            QueueSortMode.MANUAL_PRIORITY -> filteredQueue
+            QueueSortMode.PRICE_ASC -> filteredQueue.sortedWith(
+                compareBy<BuyItem> { item ->
+                    item.priceCents?.let { it * item.quantity.coerceAtLeast(1) } ?: Long.MAX_VALUE
+                }.thenBy { it.priorityRank },
+            )
+            QueueSortMode.PRICE_DESC -> filteredQueue.sortedWith(
+                compareByDescending<BuyItem> { item ->
+                    item.priceCents?.let { it * item.quantity.coerceAtLeast(1) } ?: Long.MIN_VALUE
+                }.thenBy { it.priorityRank },
+            )
+            QueueSortMode.GROUP_BY_STORE -> filteredQueue.sortedWith(
+                compareBy<BuyItem> { it.storeName.ifBlank { "zzz" }.lowercase(Locale.ROOT) }
+                    .thenBy { it.priorityRank },
+            )
         }
 
         val financialSummary = computeFinancialSummary(visibleQueue)
+        val budgetSimulation = prefs.monthlyBudgetCents?.takeIf { it > 0L }?.let { budget ->
+            repository.simulateBudget(
+                budgetCents = budget,
+                strategy = prefs.budgetStrategy,
+                items = visibleQueue,
+            )
+        }
+        val allRecurring = (repo.queue.filter { it.kind == ItemKind.RECURRING } + repo.boughtRecurring)
+            .distinctBy { it.id }
+        val monthlyRecurringCostCents = repository.computeMonthlyRecurringCostCents(allRecurring)
 
         MainUiState(
             activeTab = ui.activeTab,
             stockSubTab = ui.stockSubTab,
             selectedKind = ui.selectedKind,
             selectedCategoryId = ui.selectedCategoryId,
+            searchQuery = ui.searchQuery,
+            sortMode = ui.sortMode,
             visibleQueueItems = visibleQueue,
             fullQueueOrderIds = orderedQueue.map { it.id },
             totalQueueCount = repo.queue.size,
@@ -117,6 +164,13 @@ class MainViewModel(
             boughtHistoryItems = repo.boughtHistory,
             categories = repo.categories,
             financialSummary = financialSummary,
+            monthlyBudgetCents = prefs.monthlyBudgetCents,
+            budgetStrategy = prefs.budgetStrategy,
+            budgetSimulation = budgetSimulation,
+            monthlyRecurringCostCents = monthlyRecurringCostCents,
+            priceSnapshotsByItemId = repo.priceSnapshots,
+            priceRefreshProgress = ui.priceRefreshProgress,
+            batchImportState = ui.batchImportState,
             sheetState = ui.sheetState,
             colorSchemeMode = prefs.colorSchemeMode,
             hideQueueTotal = prefs.hideQueueTotal,
@@ -175,12 +229,161 @@ class MainViewModel(
     }
 
     fun clearFilters() {
-        controls.update { it.copy(selectedKind = null, selectedCategoryId = null) }
+        controls.update {
+            it.copy(
+                selectedKind = null,
+                selectedCategoryId = null,
+                searchQuery = "",
+            )
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        controls.update { it.copy(searchQuery = query) }
+    }
+
+    fun selectSortMode(mode: QueueSortMode) {
+        controls.update { it.copy(sortMode = mode) }
+    }
+
+    fun setMonthlyBudgetCents(cents: Long?) {
+        preferencesRepository.setMonthlyBudgetCents(cents)
+    }
+
+    fun setBudgetStrategy(strategy: BudgetStrategy) {
+        preferencesRepository.setBudgetStrategy(strategy)
+    }
+
+    fun openAddSheetFromClipboard(clipboardText: String?) {
+        val raw = clipboardText?.trim().orEmpty()
+        if (raw.isEmpty()) {
+            emitSnackbar("Área de transferência vazia.")
+            openAddSheet()
+            return
+        }
+        val extracted = repository.extractSharedUrl(raw)
+        if (extracted != null) {
+            openAddSheet(initialUrl = extracted)
+            lastAutoFetchedUrl = extracted
+            fetchLinkPreviewInternal(rawInput = raw, forceOverwrite = true)
+        } else {
+            openAddSheet()
+            updateSheet { it.copy(title = raw.take(80)) }
+        }
+    }
+
+    fun openBatchImportSheet() {
+        controls.update { it.copy(batchImportState = BatchImportSheetState()) }
+    }
+
+    fun dismissBatchImportSheet() {
+        controls.update { it.copy(batchImportState = null) }
+    }
+
+    fun extractUrlsForBatch(rawText: String): List<String> =
+        repository.extractAllUrls(rawText)
+
+    fun startBatchImport(urls: List<String>) {
+        if (urls.isEmpty()) return
+        if (controls.value.batchImportState?.isImporting == true) return
+
+        viewModelScope.launch {
+            controls.update {
+                it.copy(batchImportState = BatchImportSheetState(isImporting = true, completed = 0, total = urls.size))
+            }
+            val imported = runCatching {
+                repository.importUrlsBatch(
+                    urls = urls,
+                    onProgress = { completed, total ->
+                        controls.update {
+                            it.copy(
+                                batchImportState = BatchImportSheetState(
+                                    isImporting = true,
+                                    completed = completed,
+                                    total = total,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }.getOrDefault(0)
+
+            controls.update { it.copy(batchImportState = null) }
+            emitSnackbar(
+                if (imported == 1) "1 link importado para a fila!" else "$imported links importados para a fila!",
+            )
+        }
+    }
+
+    fun refreshQueuePrices(onlyVisible: Boolean = false) {
+        if (controls.value.priceRefreshProgress.isRunning) return
+        val targets = if (onlyVisible) {
+            uiState.value.visibleQueueItems
+        } else {
+            uiState.value.visibleQueueItems // fallback if full queue needed below
+        }.filter { it.url.isNotBlank() }
+
+        if (targets.isEmpty()) {
+            emitSnackbar("Nenhum item com link para atualizar.")
+            return
+        }
+
+        viewModelScope.launch {
+            val result = runCatching {
+                repository.refreshPricesBatch(
+                    items = targets,
+                    onProgress = { progress ->
+                        controls.update { it.copy(priceRefreshProgress = progress) }
+                    },
+                )
+            }.getOrNull()
+
+            controls.update { it.copy(priceRefreshProgress = BatchPriceRefreshProgress()) }
+            if (result != null) {
+                val summary = buildString {
+                    append("${result.updatedCount} ${if (result.updatedCount == 1) "preço atualizado" else "preços atualizados"}")
+                    if (result.priceDropsCount > 0) {
+                        append(" · ${result.priceDropsCount} caiu de preço!")
+                    }
+                    if (result.targetHitsCount > 0) {
+                        append(" · ${result.targetHitsCount} no preço alvo!")
+                    }
+                }
+                emitSnackbar(summary)
+            } else {
+                emitSnackbar("Não foi possível atualizar os preços agora.")
+            }
+        }
     }
 
     fun setColorSchemeMode(mode: ColorSchemeMode) {
         preferencesRepository.setColorSchemeMode(mode)
     }
+
+    fun exportBackupJson(onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { repository.exportBackupJson() }
+                .onSuccess { json -> onReady(json) }
+                .onFailure { emitSnackbar("Não foi possível gerar o backup.") }
+        }
+    }
+
+    fun importBackupJson(rawJson: String) {
+        viewModelScope.launch {
+            repository.importBackupJson(rawJson)
+                .onSuccess { count ->
+                    emitSnackbar(
+                        if (count == 1) "Backup restaurado (1 item)!" else "Backup restaurado ($count itens)!",
+                    )
+                }
+                .onFailure { err ->
+                    emitSnackbar(err.message ?: "Arquivo de backup inválido.")
+                }
+        }
+    }
+
+    fun buildShareableQueueText(): String =
+        BuyListBackupManager.formatQueueForShare(uiState.value.visibleQueueItems)
 
     fun toggleHideQueueTotal() {
         val currentlyHidden = preferencesRepository.preferences.value.hideQueueTotal
@@ -341,6 +544,7 @@ class MainViewModel(
                     storeName = item.storeName,
                     imageUrl = item.imageUrl,
                     priceInput = formatPriceInputFromCents(item.priceCents),
+                    targetPriceInput = formatPriceInputFromCents(item.targetPriceCents),
                     currency = item.currency.ifBlank { "BRL" },
                     quantity = item.quantity.coerceAtLeast(1),
                     kind = item.kind,
@@ -445,6 +649,10 @@ class MainViewModel(
         updateSheet { it.copy(notes = notes) }
     }
 
+    fun onSheetTargetPriceChanged(targetPrice: String) {
+        updateSheet { it.copy(targetPriceInput = targetPrice, errorMessage = null) }
+    }
+
     fun saveSheetItem() {
         val sheet = controls.value.sheetState ?: return
         val cleanedTitle = sheet.title.trim()
@@ -459,6 +667,17 @@ class MainViewModel(
             val parsed = parsePriceInputToCents(sheet.priceInput)
             if (parsed == null) {
                 updateSheet { it.copy(errorMessage = "Preço inválido. Use um valor como 129,90.") }
+                return
+            }
+            parsed
+        }
+
+        val parsedTargetPriceCents = if (sheet.targetPriceInput.isBlank()) {
+            null
+        } else {
+            val parsed = parsePriceInputToCents(sheet.targetPriceInput)
+            if (parsed == null) {
+                updateSheet { it.copy(errorMessage = "Preço alvo inválido. Use um valor como 99,90.") }
                 return
             }
             parsed
@@ -494,6 +713,7 @@ class MainViewModel(
             storeName = sheet.storeName.trim(),
             imageUrl = sheet.imageUrl?.trim()?.takeIf { it.isNotEmpty() },
             priceCents = parsedPriceCents,
+            targetPriceCents = parsedTargetPriceCents,
             currency = sheet.currency.ifBlank { "BRL" },
             quantity = sheet.quantity.coerceIn(1, 999),
             kind = sheet.kind,
@@ -761,6 +981,7 @@ class MainViewModel(
         val boughtRecurring: List<BuyItem>,
         val boughtHistory: List<BuyItem>,
         val categories: List<Category>,
+        val priceSnapshots: Map<Long, List<PriceSnapshot>> = emptyMap(),
     )
 
     companion object {

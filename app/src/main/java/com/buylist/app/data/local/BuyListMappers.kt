@@ -2,6 +2,7 @@ package com.buylist.app.data.local
 
 import com.buylist.app.model.BuyItem
 import com.buylist.app.model.Category
+import com.buylist.app.model.PriceSnapshot
 
 fun CategoryEntity.toModel(): Category =
     Category(
@@ -29,6 +30,7 @@ fun BuyItemEntity.toModel(): BuyItem =
         storeName = storeName,
         imageUrl = imageUrl,
         priceCents = priceCents,
+        targetPriceCents = targetPriceCents,
         currency = currency,
         quantity = quantity.coerceAtLeast(1),
         kind = kind,
@@ -52,6 +54,7 @@ fun BuyItem.toEntity(): BuyItemEntity =
         storeName = storeName,
         imageUrl = imageUrl,
         priceCents = priceCents,
+        targetPriceCents = targetPriceCents,
         currency = currency,
         quantity = quantity.coerceAtLeast(1),
         kind = kind,
@@ -65,4 +68,22 @@ fun BuyItem.toEntity(): BuyItemEntity =
         notes = notes,
         createdAt = createdAt,
         updatedAt = updatedAt,
+    )
+
+fun PriceSnapshotEntity.toModel(): PriceSnapshot =
+    PriceSnapshot(
+        id = id,
+        itemId = itemId,
+        priceCents = priceCents,
+        currency = currency,
+        recordedAt = recordedAt,
+    )
+
+fun PriceSnapshot.toEntity(): PriceSnapshotEntity =
+    PriceSnapshotEntity(
+        id = id,
+        itemId = itemId,
+        priceCents = priceCents,
+        currency = currency,
+        recordedAt = recordedAt,
     )

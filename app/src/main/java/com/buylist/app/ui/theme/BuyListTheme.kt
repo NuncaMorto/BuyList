@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.buylist.app.data.preferences.ColorSchemeMode
 import com.buylist.app.model.ItemKind
 
 // BuyList Signature Emerald Expressive Palette — Light
@@ -284,20 +285,145 @@ val BuyListTypography = Typography(
     ),
 )
 
+val TerracottaPrimaryLight = Color(0xFFA0401A)
+val IndigoPrimaryLight = Color(0xFF3E4E9C)
+val RosePrimaryLight = Color(0xFFA82C5A)
+
+val TerracottaLightColorScheme = BuyListLightColorScheme.copy(
+    primary = TerracottaPrimaryLight,
+    primaryContainer = Color(0xFFFFDBCD),
+    onPrimaryContainer = Color(0xFF3A0C00),
+    secondary = Color(0xFF77574B),
+    secondaryContainer = Color(0xFFFFDBCD),
+    onSecondaryContainer = Color(0xFF2C160D),
+    tertiary = Color(0xFF695E2F),
+    tertiaryContainer = Color(0xFFF2E2A8),
+    onTertiaryContainer = Color(0xFF211B00),
+    background = Color(0xFFFFF8F6),
+    surface = Color(0xFFFFF8F6),
+    surfaceContainerLow = Color(0xFFFDF1EC),
+    surfaceContainer = Color(0xFFF7EAE4),
+    surfaceContainerHigh = Color(0xFFF1E3DC),
+    surfaceContainerHighest = Color(0xFFEBDCD5),
+)
+
+val TerracottaDarkColorScheme = BuyListDarkColorScheme.copy(
+    primary = Color(0xFFFFB599),
+    onPrimary = Color(0xFF5D1900),
+    primaryContainer = Color(0xFF812904),
+    onPrimaryContainer = Color(0xFFFFDBCD),
+    tertiary = Color(0xFFD5C68E),
+    tertiaryContainer = Color(0xFF50471A),
+    onTertiaryContainer = Color(0xFFF2E2A8),
+    background = Color(0xFF1A110E),
+    surface = Color(0xFF1A110E),
+    surfaceContainerLow = Color(0xFF221916),
+    surfaceContainer = Color(0xFF271D1A),
+    surfaceContainerHigh = Color(0xFF322824),
+    surfaceContainerHighest = Color(0xFF3D322E),
+)
+
+val IndigoLightColorScheme = BuyListLightColorScheme.copy(
+    primary = IndigoPrimaryLight,
+    primaryContainer = Color(0xFFDDE1FF),
+    onPrimaryContainer = Color(0xFF001453),
+    secondary = Color(0xFF5A5D72),
+    secondaryContainer = Color(0xFFDFE1F9),
+    onSecondaryContainer = Color(0xFF171B2C),
+    tertiary = Color(0xFF75546F),
+    tertiaryContainer = Color(0xFFFFD7F5),
+    onTertiaryContainer = Color(0xFF2C1229),
+    background = Color(0xFFFAF8FF),
+    surface = Color(0xFFFAF8FF),
+    surfaceContainerLow = Color(0xFFF3F2FA),
+    surfaceContainer = Color(0xFFEDECF5),
+    surfaceContainerHigh = Color(0xFFE7E6EF),
+    surfaceContainerHighest = Color(0xFFE1E1EA),
+)
+
+val IndigoDarkColorScheme = BuyListDarkColorScheme.copy(
+    primary = Color(0xFFB8C4FF),
+    onPrimary = Color(0xFF072271),
+    primaryContainer = Color(0xFF253683),
+    onPrimaryContainer = Color(0xFFDDE1FF),
+    tertiary = Color(0xFFE4BADA),
+    tertiaryContainer = Color(0xFF5C3D57),
+    onTertiaryContainer = Color(0xFFFFD7F5),
+    background = Color(0xFF121318),
+    surface = Color(0xFF121318),
+    surfaceContainerLow = Color(0xFF1A1B21),
+    surfaceContainer = Color(0xFF1E1F25),
+    surfaceContainerHigh = Color(0xFF282A30),
+    surfaceContainerHighest = Color(0xFF33343B),
+)
+
+val RoseLightColorScheme = BuyListLightColorScheme.copy(
+    primary = RosePrimaryLight,
+    primaryContainer = Color(0xFFFFD9E2),
+    onPrimaryContainer = Color(0xFF3E001D),
+    secondary = Color(0xFF74565F),
+    secondaryContainer = Color(0xFFFFD9E2),
+    onSecondaryContainer = Color(0xFF2B151C),
+    tertiary = Color(0xFF7C5635),
+    tertiaryContainer = Color(0xFFFFDCC0),
+    onTertiaryContainer = Color(0xFF2E1500),
+    background = Color(0xFFFFF8F8),
+    surface = Color(0xFFFFF8F8),
+    surfaceContainerLow = Color(0xFFFDF0F2),
+    surfaceContainer = Color(0xFFF7E9EC),
+    surfaceContainerHigh = Color(0xFFF2E3E6),
+    surfaceContainerHighest = Color(0xFFECDEE1),
+)
+
+val RoseDarkColorScheme = BuyListDarkColorScheme.copy(
+    primary = Color(0xFFFFB0C8),
+    onPrimary = Color(0xFF650032),
+    primaryContainer = Color(0xFF8A1344),
+    onPrimaryContainer = Color(0xFFFFD9E2),
+    tertiary = Color(0xFFEFBD94),
+    tertiaryContainer = Color(0xFF613F20),
+    onTertiaryContainer = Color(0xFFFFDCC0),
+    background = Color(0xFF1A1113),
+    surface = Color(0xFF1A1113),
+    surfaceContainerLow = Color(0xFF22191B),
+    surfaceContainer = Color(0xFF261D1F),
+    surfaceContainerHigh = Color(0xFF31272A),
+    surfaceContainerHighest = Color(0xFF3C3235),
+)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun BuyListTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
+    colorSchemeMode: ColorSchemeMode = if (dynamicColor) {
+        ColorSchemeMode.SYSTEM_DYNAMIC
+    } else {
+        ColorSchemeMode.STATIC_EMERALD
+    },
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val colorScheme = when (colorSchemeMode) {
+        ColorSchemeMode.SYSTEM_DYNAMIC -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            } else {
+                if (darkTheme) BuyListDarkColorScheme else BuyListLightColorScheme
+            }
         }
-        darkTheme -> BuyListDarkColorScheme
-        else -> BuyListLightColorScheme
+        ColorSchemeMode.STATIC_TERRACOTTA -> {
+            if (darkTheme) TerracottaDarkColorScheme else TerracottaLightColorScheme
+        }
+        ColorSchemeMode.STATIC_INDIGO -> {
+            if (darkTheme) IndigoDarkColorScheme else IndigoLightColorScheme
+        }
+        ColorSchemeMode.STATIC_ROSE -> {
+            if (darkTheme) RoseDarkColorScheme else RoseLightColorScheme
+        }
+        ColorSchemeMode.STATIC_EMERALD -> {
+            if (darkTheme) BuyListDarkColorScheme else BuyListLightColorScheme
+        }
     }
     val semantics = if (darkTheme) DarkBuyListSemantics else LightBuyListSemantics
     val kindColors = ItemKindColorScheme(

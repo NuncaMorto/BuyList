@@ -77,6 +77,7 @@ fun AddEditItemSheet(
     onTitleChanged: (String) -> Unit,
     onStoreNameChanged: (String) -> Unit,
     onPriceChanged: (String) -> Unit,
+    onTargetPriceChanged: (String) -> Unit = {},
     onCurrencyChanged: (String) -> Unit,
     onQuantityChanged: (Int) -> Unit,
     onKindChanged: (ItemKind) -> Unit,
@@ -330,6 +331,27 @@ fun AddEditItemSheet(
                     placeholder = { Text("Ex.: Amazon, Mercado Livre, Shopee") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                )
+
+                OutlinedTextField(
+                    value = state.targetPriceInput,
+                    onValueChange = onTargetPriceChanged,
+                    label = { Text("Preço alvo (opcional)") },
+                    placeholder = { Text("Avisa quando chegar nesse valor") },
+                    prefix = {
+                        Text(
+                            text = when (state.currency) {
+                                "USD" -> "US$ "
+                                "EUR" -> "€ "
+                                else -> "R$ "
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                 )

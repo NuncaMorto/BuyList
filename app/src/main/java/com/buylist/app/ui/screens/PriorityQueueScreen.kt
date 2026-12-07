@@ -29,15 +29,28 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -58,9 +71,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.buylist.app.model.BudgetStrategy
 import com.buylist.app.model.BuyItem
 import com.buylist.app.model.Category
 import com.buylist.app.model.ItemKind
+import com.buylist.app.model.QueueSortMode
+import com.buylist.app.ui.components.BudgetSimulatorCard
 import com.buylist.app.ui.components.BuyItemCard
 import com.buylist.app.ui.components.segmentedCardPosition
 import com.buylist.app.ui.state.MainUiState
@@ -71,6 +87,7 @@ import com.buylist.app.ui.theme.parseCategoryColor
 import com.buylist.app.ui.util.formatPrice
 import com.buylist.app.ui.util.pluralLabelPtBr
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PriorityQueueScreen(
     uiState: MainUiState,
@@ -78,12 +95,18 @@ fun PriorityQueueScreen(
     onToggleHideQueueTotal: () -> Unit,
     onSelectKind: (ItemKind?) -> Unit,
     onSelectCategory: (Long?) -> Unit,
+    onUpdateSearchQuery: (String) -> Unit,
+    onSelectSortMode: (QueueSortMode) -> Unit,
+    onSetMonthlyBudgetCents: (Long?) -> Unit,
+    onSelectBudgetStrategy: (BudgetStrategy) -> Unit,
     onClearFilters: () -> Unit,
     onOpenStockTab: () -> Unit,
     onMoveQueueItem: (fromIndex: Int, toIndex: Int) -> Unit,
     onCommitQueueReorder: () -> Unit,
     onEditItem: (BuyItem) -> Unit,
     onMarkItemBought: (BuyItem) -> Unit,
+    onRefreshPrices: (onlyVisible: Boolean) -> Unit = {},
+    onOpenBatchImport: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -94,6 +117,8 @@ fun PriorityQueueScreen(
 
     var draggingItemId by remember { mutableStateOf<Long?>(null) }
     var draggingDeltaY by remember { mutableFloatStateOf(0f) }
+    var shoppingDayMode by remember { mutableStateOf(false) }
+    var boughtInSessionCount by remember { mutableStateOf(0) }
 
     val latestItems by rememberUpdatedState(uiState.visibleQueueItems)
     val latestOnMove by rememberUpdatedState(onMoveQueueItem)
@@ -112,8 +137,149 @@ fun PriorityQueueScreen(
     ) {
         item(key = "editorial_header") {
             EditorialQueueHeader(
+                isRefreshingPrices = uiState.priceRefreshProgress.isRunning,
+                hasItemsWithLinks = uiState.visibleQueueItems.any { it.url.isNotBlank() },
+                onRefreshAllPrices = { onRefreshPrices(false) },
+                onRefreshVisiblePrices = { onRefreshPrices(true) },
+                onOpenBatchImport = onOpenBatchImport,
                 modifier = Modifier.padding(bottom = 10.dp),
             )
+        }
+
+        if (uiState.priceRefreshProgress.isRunning) {
+            item(key = "price_refresh_banner") {
+                val progress = uiState.priceRefreshProgress
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ContainedLoadingIndicator(modifier = Modifier.size(38.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Atualizando preços (${progress.completed}/${progress.total})...",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            LinearWavyProgressIndicator(
+                                progress = { progress.fraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(10.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "mode_switcher") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+            ) {
+                ToggleButton(
+                    checked = !shoppingDayMode,
+                    onCheckedChange = { selected ->
+                        if (selected) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            shoppingDayMode = false
+                        }
+                    },
+                    shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Planejar", style = MaterialTheme.typography.labelLarge)
+                }
+                ToggleButton(
+                    checked = shoppingDayMode,
+                    onCheckedChange = { selected ->
+                        if (selected) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            shoppingDayMode = true
+                        }
+                    },
+                    shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = BuyListIcons.ShoppingCart,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("Dia de Compras", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+
+        if (shoppingDayMode) {
+            item(key = "shopping_day_banner") {
+                val remaining = uiState.visibleQueueItems.size
+                val sessionTotal = (boughtInSessionCount + remaining).coerceAtLeast(1)
+                val progress = boughtInSessionCount.toFloat() / sessionTotal.toFloat()
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Modo Dia de Compras",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            Text(
+                                text = "$boughtInSessionCount comprados · $remaining faltam",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                        LinearWavyProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(10.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.16f),
+                        )
+                        Text(
+                            text = "Deslize qualquer item para a direita para marcar como comprado.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                        )
+                    }
+                }
+            }
         }
 
         item(key = "financial_summary") {
@@ -124,6 +290,29 @@ fun PriorityQueueScreen(
                 hideQueueTotal = uiState.hideQueueTotal,
                 onToggleHideQueueTotal = onToggleHideQueueTotal,
                 onOpenStockTab = onOpenStockTab,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+        }
+
+        item(key = "budget_simulator") {
+            BudgetSimulatorCard(
+                monthlyBudgetCents = uiState.monthlyBudgetCents,
+                strategy = uiState.budgetStrategy,
+                simulation = uiState.budgetSimulation,
+                queueSubtotalCents = uiState.financialSummary.primaryBrlCents,
+                hideTotal = uiState.hideQueueTotal,
+                onSetBudgetCents = onSetMonthlyBudgetCents,
+                onSelectStrategy = onSelectBudgetStrategy,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+        }
+
+        item(key = "search_and_sort") {
+            QueueSearchAndSortRow(
+                searchQuery = uiState.searchQuery,
+                sortMode = uiState.sortMode,
+                onUpdateSearchQuery = onUpdateSearchQuery,
+                onSelectSortMode = onSelectSortMode,
                 modifier = Modifier.padding(bottom = 10.dp),
             )
         }
@@ -143,68 +332,241 @@ fun PriorityQueueScreen(
 
         if (uiState.visibleQueueItems.isEmpty()) {
             item(key = "empty_state") {
-                QueueEmptyState(
-                    hasItemsInQueue = uiState.totalQueueCount > 0,
-                    onClearFilters = onClearFilters,
+                if (shoppingDayMode && boughtInSessionCount > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(MaterialShapes.Sunny.toShape())
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = BuyListIcons.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                            }
+                            Text(
+                                text = "Compras concluídas!",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            Text(
+                                text = "Você finalizou $boughtInSessionCount ${if (boughtInSessionCount == 1) "item" else "itens"} nesta sessão.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                textAlign = TextAlign.Center,
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    shoppingDayMode = false
+                                    boughtInSessionCount = 0
+                                },
+                                shape = CircleShape,
+                            ) {
+                                Text("Voltar para Planejar")
+                            }
+                        }
+                    }
+                } else {
+                    QueueEmptyState(
+                        hasItemsInQueue = uiState.totalQueueCount > 0,
+                        onClearFilters = onClearFilters,
+                    )
+                }
+            }
+        } else if (shoppingDayMode) {
+            val totalCount = uiState.visibleQueueItems.size
+            val simulation = uiState.budgetSimulation
+            itemsIndexed(
+                items = uiState.visibleQueueItems,
+                key = { _, item -> "shop_${item.id}" },
+            ) { index, item ->
+                val dismissState = rememberSwipeToDismissBoxState(
+                    confirmValueChange = { value ->
+                        if (value == SwipeToDismissBoxValue.StartToEnd) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            boughtInSessionCount += 1
+                            onMarkItemBought(item)
+                            true
+                        } else {
+                            false
+                        }
+                    },
                 )
+                val budgetFit = simulation?.let { item.id in it.includedIds }
+                SwipeToDismissBox(
+                    state = dismissState,
+                    enableDismissFromEndToStart = false,
+                    backgroundContent = {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .padding(horizontal = 20.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = BuyListIcons.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                                Text(
+                                    text = "Comprado!",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier.animateItem(),
+                ) {
+                    BuyItemCard(
+                        item = item,
+                        rankNumber = index + 1,
+                        category = item.categoryId?.let { categoriesById[it] },
+                        position = segmentedCardPosition(index = index, totalCount = totalCount),
+                        isDragging = false,
+                        dragHandleModifier = Modifier,
+                        onEdit = { onEditItem(item) },
+                        onMarkBought = {
+                            boughtInSessionCount += 1
+                            onMarkItemBought(item)
+                        },
+                        budgetFit = budgetFit,
+                        showDragHandle = false,
+                        priceSnapshots = uiState.priceSnapshotsByItemId[item.id].orEmpty(),
+                    )
+                }
+            }
+        } else if (uiState.sortMode == QueueSortMode.GROUP_BY_STORE) {
+            val grouped = uiState.visibleQueueItems.groupBy { it.storeName.ifBlank { "Sem loja" } }
+            val simulation = uiState.budgetSimulation
+            grouped.forEach { (store, storeItems) ->
+                val storeTotalCents = storeItems.sumOf { item ->
+                    val unit = item.priceCents ?: 0L
+                    if (unit > 0L && item.currency.equals("BRL", ignoreCase = true)) {
+                        unit * item.quantity.coerceAtLeast(1)
+                    } else {
+                        0L
+                    }
+                }
+                item(key = "store_header_$store") {
+                    StoreGroupHeader(
+                        storeName = store,
+                        itemCount = storeItems.size,
+                        subtotalCents = storeTotalCents,
+                        hideTotal = uiState.hideQueueTotal,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                    )
+                }
+                itemsIndexed(
+                    items = storeItems,
+                    key = { _, item -> item.id },
+                ) { index, item ->
+                    val budgetFit = simulation?.let { item.id in it.includedIds }
+                    BuyItemCard(
+                        item = item,
+                        rankNumber = item.priorityRank + 1,
+                        category = item.categoryId?.let { categoriesById[it] },
+                        position = segmentedCardPosition(index = index, totalCount = storeItems.size),
+                        isDragging = false,
+                        dragHandleModifier = Modifier,
+                        onEdit = { onEditItem(item) },
+                        onMarkBought = { onMarkItemBought(item) },
+                        budgetFit = budgetFit,
+                        showDragHandle = false,
+                        priceSnapshots = uiState.priceSnapshotsByItemId[item.id].orEmpty(),
+                        modifier = Modifier.animateItem(),
+                    )
+                }
             }
         } else {
             val totalCount = uiState.visibleQueueItems.size
+            val canDrag = uiState.sortMode == QueueSortMode.MANUAL_PRIORITY
+            val simulation = uiState.budgetSimulation
             itemsIndexed(
                 items = uiState.visibleQueueItems,
                 key = { _, item -> item.id },
             ) { index, item ->
-                val isDragging = draggingItemId == item.id
+                val isDragging = canDrag && draggingItemId == item.id
                 val position = segmentedCardPosition(index = index, totalCount = totalCount)
-                val dragHandleModifier = Modifier.pointerInput(item.id) {
-                    detectDragGestures(
-                        onDragStart = {
-                            draggingItemId = item.id
-                            draggingDeltaY = 0f
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        },
-                        onDragEnd = {
-                            draggingItemId = null
-                            draggingDeltaY = 0f
-                            latestOnCommit()
-                        },
-                        onDragCancel = {
-                            draggingItemId = null
-                            draggingDeltaY = 0f
-                            latestOnCommit()
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            draggingDeltaY += dragAmount.y
+                val budgetFit = simulation?.let { item.id in it.includedIds }
+                val dragHandleModifier = if (canDrag) {
+                    Modifier.pointerInput(item.id) {
+                        detectDragGestures(
+                            onDragStart = {
+                                draggingItemId = item.id
+                                draggingDeltaY = 0f
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            },
+                            onDragEnd = {
+                                draggingItemId = null
+                                draggingDeltaY = 0f
+                                latestOnCommit()
+                            },
+                            onDragCancel = {
+                                draggingItemId = null
+                                draggingDeltaY = 0f
+                                latestOnCommit()
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                draggingDeltaY += dragAmount.y
 
-                            val itemsNow = latestItems
-                            val currentIdx = itemsNow.indexOfFirst { it.id == item.id }
-                            if (currentIdx == -1) return@detectDragGestures
+                                val itemsNow = latestItems
+                                val currentIdx = itemsNow.indexOfFirst { it.id == item.id }
+                                if (currentIdx == -1) return@detectDragGestures
 
-                            val visibleInfos = listState.layoutInfo.visibleItemsInfo
-                            val currentInfo = visibleInfos.firstOrNull { it.key == item.id }
-                                ?: return@detectDragGestures
-                            val draggedCenterY = currentInfo.offset + currentInfo.size / 2f + draggingDeltaY
+                                val visibleInfos = listState.layoutInfo.visibleItemsInfo
+                                val currentInfo = visibleInfos.firstOrNull { it.key == item.id }
+                                    ?: return@detectDragGestures
+                                val draggedCenterY = currentInfo.offset + currentInfo.size / 2f + draggingDeltaY
 
-                            if (dragAmount.y > 0f && currentIdx < itemsNow.lastIndex) {
-                                val nextItem = itemsNow[currentIdx + 1]
-                                val nextInfo = visibleInfos.firstOrNull { it.key == nextItem.id }
-                                if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) {
-                                    latestOnMove(currentIdx, currentIdx + 1)
-                                    draggingDeltaY -= (nextInfo.offset - currentInfo.offset)
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (dragAmount.y > 0f && currentIdx < itemsNow.lastIndex) {
+                                    val nextItem = itemsNow[currentIdx + 1]
+                                    val nextInfo = visibleInfos.firstOrNull { it.key == nextItem.id }
+                                    if (nextInfo != null && draggedCenterY > nextInfo.offset + nextInfo.size / 2f) {
+                                        latestOnMove(currentIdx, currentIdx + 1)
+                                        draggingDeltaY -= (nextInfo.offset - currentInfo.offset)
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                } else if (dragAmount.y < 0f && currentIdx > 0) {
+                                    val prevItem = itemsNow[currentIdx - 1]
+                                    val prevInfo = visibleInfos.firstOrNull { it.key == prevItem.id }
+                                    if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) {
+                                        latestOnMove(currentIdx, currentIdx - 1)
+                                        draggingDeltaY -= (prevInfo.offset - currentInfo.offset)
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
                                 }
-                            } else if (dragAmount.y < 0f && currentIdx > 0) {
-                                val prevItem = itemsNow[currentIdx - 1]
-                                val prevInfo = visibleInfos.firstOrNull { it.key == prevItem.id }
-                                if (prevInfo != null && draggedCenterY < prevInfo.offset + prevInfo.size / 2f) {
-                                    latestOnMove(currentIdx, currentIdx - 1)
-                                    draggingDeltaY -= (prevInfo.offset - currentInfo.offset)
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
                 }
 
                 val itemPlacementModifier = if (isDragging) {
@@ -222,6 +584,9 @@ fun PriorityQueueScreen(
                     dragHandleModifier = dragHandleModifier,
                     onEdit = { onEditItem(item) },
                     onMarkBought = { onMarkItemBought(item) },
+                    budgetFit = budgetFit,
+                    showDragHandle = canDrag,
+                    priceSnapshots = uiState.priceSnapshotsByItemId[item.id].orEmpty(),
                     modifier = itemPlacementModifier
                         .zIndex(if (isDragging) 2f else 0f)
                         .graphicsLayer {
@@ -236,9 +601,182 @@ fun PriorityQueueScreen(
 }
 
 @Composable
-private fun EditorialQueueHeader(
+private fun QueueSearchAndSortRow(
+    searchQuery: String,
+    sortMode: QueueSortMode,
+    onUpdateSearchQuery: (String) -> Unit,
+    onSelectSortMode: (QueueSortMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onUpdateSearchQuery,
+            placeholder = {
+                Text(
+                    text = "Buscar produto ou loja...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = BuyListIcons.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { onUpdateSearchQuery("") }) {
+                        Icon(
+                            imageVector = BuyListIcons.Close,
+                            contentDescription = "Limpar busca",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            },
+            singleLine = true,
+            shape = CircleShape,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = Color.Transparent,
+            ),
+            modifier = Modifier.weight(1f),
+        )
+
+        Box {
+            Surface(
+                onClick = { sortMenuExpanded = true },
+                shape = CircleShape,
+                color = if (sortMode == QueueSortMode.MANUAL_PRIORITY) {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = sortMode.labelPtBr,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (sortMode == QueueSortMode.MANUAL_PRIORITY) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                        maxLines = 1,
+                    )
+                    Icon(
+                        imageVector = BuyListIcons.ExpandMore,
+                        contentDescription = "Ordenar fila",
+                        tint = if (sortMode == QueueSortMode.MANUAL_PRIORITY) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = sortMenuExpanded,
+                onDismissRequest = { sortMenuExpanded = false },
+            ) {
+                QueueSortMode.entries.forEach { option ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = option.labelPtBr,
+                                fontWeight = if (option == sortMode) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        },
+                        onClick = {
+                            sortMenuExpanded = false
+                            onSelectSortMode(option)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoreGroupHeader(
+    storeName: String,
+    itemCount: Int,
+    subtotalCents: Long,
+    hideTotal: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = storeName,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Text(
+                    text = if (itemCount == 1) "1 item" else "$itemCount itens",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+        }
+        if (subtotalCents > 0L) {
+            Text(
+                text = if (hideTotal) "R$ •••" else formatPrice(subtotalCents, "BRL"),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun EditorialQueueHeader(
+    isRefreshingPrices: Boolean,
+    hasItemsWithLinks: Boolean,
+    onRefreshAllPrices: () -> Unit,
+    onRefreshVisiblePrices: () -> Unit,
+    onOpenBatchImport: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var splitMenuExpanded by remember { mutableStateOf(false) }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -248,10 +786,69 @@ private fun EditorialQueueHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "BuyList",
+            text = "Fila de Compras",
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
+
+        Box {
+            SplitButtonLayout(
+                leadingButton = {
+                    SplitButtonDefaults.LeadingButton(
+                        onClick = onRefreshAllPrices,
+                        enabled = !isRefreshingPrices && hasItemsWithLinks,
+                    ) {
+                        Icon(
+                            imageVector = BuyListIcons.RecurringCycle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text(
+                            text = if (isRefreshingPrices) "Sync..." else "Preços",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                },
+                trailingButton = {
+                    SplitButtonDefaults.TrailingButton(
+                        checked = splitMenuExpanded,
+                        onCheckedChange = { splitMenuExpanded = it },
+                    ) {
+                        Icon(
+                            imageVector = BuyListIcons.ExpandMore,
+                            contentDescription = "Mais ações de preço",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                },
+            )
+
+            DropdownMenu(
+                expanded = splitMenuExpanded,
+                onDismissRequest = { splitMenuExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Atualizar preços filtrados") },
+                    enabled = !isRefreshingPrices && hasItemsWithLinks,
+                    onClick = {
+                        splitMenuExpanded = false
+                        onRefreshVisiblePrices()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Importar vários links") },
+                    onClick = {
+                        splitMenuExpanded = false
+                        onOpenBatchImport()
+                    },
+                )
+            }
+        }
     }
 }
 

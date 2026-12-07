@@ -114,6 +114,22 @@ pub fn extract_url_from_shared_text(shared_text: &str) -> Option<String> {
     }
 }
 
+pub fn extract_all_urls_from_text(raw_text: &str) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for mat in url_regex().find_iter(raw_text) {
+        let cleaned = trim_trailing_punctuation(mat.as_str());
+        if cleaned.is_empty() {
+            continue;
+        }
+        let normalized = normalize_product_url(cleaned).unwrap_or_else(|_| cleaned.to_string());
+        if seen.insert(normalized.clone()) {
+            results.push(normalized);
+        }
+    }
+    results
+}
+
 fn is_tracking_param(key: &str) -> bool {
     let lower = key.to_ascii_lowercase();
     if TRACKING_PARAM_PREFIXES
