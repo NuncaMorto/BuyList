@@ -60,4 +60,8 @@ Ativar somente a(s) skill(s) correspondente(s) em `.agents/skills/<nome>/SKILL.m
   - Manter `is_partial = title.is_none() || price_cents.is_none()` no parser Rust (contrato dos testes); usar `needs_enrichment` / `needsWebViewFallback` para checar também `image_url`.
   - Nunca commitar `local.properties`, `keystore.properties`, `*.jks`, `org.gradle.java.home` em `gradle.properties` nem e-mail pessoal (usar o `noreply` já configurado em `git config --local`).
 - **Releases**: dar `git tag -a vX.Y.Z -m "..." && git push origin vX.Y.Z` dispara `.github/workflows/release.yml`, que testa, assina o APK com os GitHub Secrets (`BUYLIST_KEYSTORE_*`) e publica no GitHub Releases.
+- **Recomendação de Chat, Modelo e Modo de Trabalho**: **sempre** incluir ao final de respostas (ao receber nova tarefa, planejar ou sugerir próximos passos) uma recomendação curta indicando:
+  1. **Chat:** continuar no **chat atual** (mesmo escopo/contexto útil; `/compact` se estiver longo) **ou** abrir **novo chat** (mudança de escopo/módulo ou contexto saturado).
+  2. **Modelo:** **rápido/leve** (ajustes pontuais, docs, tarefas mecânicas), **intermediário** (features/bugs comuns) ou **avançado / raciocínio alto** (arquitetura, Rust/FFI, bugs difíceis ou refatorações amplas).
+  3. **Modo / Comando:** **orchestrator direto** (tarefas focadas/sequenciais), **`/swarm`** ou **`/teamwork`** (frentes/módulos paralelos independentes), **`/boost`** (problemas complexos com análise profunda e verificação rigorosa), **`/plan`** ou **`/grill-me`** (alinhar design/plano antes de codar) ou **`/goal`** (execução longa até concluir tudo).
 <!-- RTA:LOCAL-OVERRIDE:END -->
