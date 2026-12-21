@@ -41,6 +41,7 @@ pub struct ProductPreview {
     pub currency: String,
     pub extraction_source: String,
     pub is_partial: bool,
+    pub is_out_of_stock: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

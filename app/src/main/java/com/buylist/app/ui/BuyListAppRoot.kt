@@ -35,17 +35,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.buylist.app.data.preferences.AppPreferencesRepository
-import com.buylist.app.data.preferences.ColorSchemeMode
 import com.buylist.app.data.update.AppUpdateManager
 import com.buylist.app.domain.BuyListRepository
 import com.buylist.app.domain.SharedLinkHolder
 import com.buylist.app.ui.components.AddEditItemSheet
 import com.buylist.app.ui.components.BatchImportSheet
 import com.buylist.app.ui.components.ExpressiveFloatingBar
-import com.buylist.app.ui.screens.ExpressiveLabScreen
 import com.buylist.app.ui.screens.ItemDetailOverlay
 import com.buylist.app.ui.screens.PriorityQueueScreen
 import com.buylist.app.ui.screens.RecurringStockScreen
@@ -53,6 +55,7 @@ import com.buylist.app.ui.screens.SettingsScreen
 import com.buylist.app.ui.state.AppTab
 import com.buylist.app.ui.state.UiEffect
 import com.buylist.app.ui.theme.BuyListTheme
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
@@ -71,6 +74,25 @@ fun BuyListAppRoot(
         ),
     )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Check queue items on entering/returning to the app
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.triggerAutoCheckIfStale(force = false)
+    }
+
+    // Periodic foreground check that pauses automatically when backgrounded
+    LaunchedEffect(lifecycleOwner, uiState.autoCheckIntervalMinutes) {
+        val intervalMinutes = uiState.autoCheckIntervalMinutes
+        if (intervalMinutes <= 0) return@LaunchedEffect
+        val intervalMs = intervalMinutes * 60_000L
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(intervalMs)
+                viewModel.triggerAutoCheckIfStale(force = true)
+            }
+        }
+    }
 
     BuyListTheme(colorSchemeMode = uiState.colorSchemeMode) {
         val snackbarHostState = remember { SnackbarHostState() }
@@ -99,8 +121,13 @@ fun BuyListAppRoot(
                                 SnackbarDuration.Short
                             },
                         )
-                        if (result == SnackbarResult.ActionPerformed && effect.undoRestoreItemId != null) {
-                            viewModel.restoreBoughtItemById(effect.undoRestoreItemId)
+                        if (result == SnackbarResult.ActionPerformed) {
+                            when {
+                                effect.undoRestoreItemId != null ->
+                                    viewModel.restoreBoughtItemById(effect.undoRestoreItemId)
+                                effect.undoRestoreDeletedItem != null ->
+                                    viewModel.restoreDeletedItem(effect.undoRestoreDeletedItem)
+                            }
                         }
                     }
                 }
@@ -110,12 +137,18 @@ fun BuyListAppRoot(
         val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
         val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
         var inspectingItemId by remember { mutableStateOf<Long?>(null) }
-        var showExpressiveLab by remember { mutableStateOf(false) }
-        val inspectingItem = remember(inspectingItemId, uiState.visibleQueueItems, uiState.boughtRecurringItems, uiState.boughtHistoryItems) {
+        val inspectingItem = remember(
+            inspectingItemId,
+            uiState.visibleQueueItems,
+            uiState.boughtRecurringItems,
+            uiState.boughtHistoryItems,
+            uiState.archivedItems,
+        ) {
             val id = inspectingItemId ?: return@remember null
             uiState.visibleQueueItems.firstOrNull { it.id == id }
                 ?: uiState.boughtRecurringItems.firstOrNull { it.id == id }
                 ?: uiState.boughtHistoryItems.firstOrNull { it.id == id }
+                ?: uiState.archivedItems.firstOrNull { it.id == id }
         }
 
         SharedTransitionLayout {
@@ -155,8 +188,11 @@ fun BuyListAppRoot(
                             onOpenStockTab = { viewModel.selectTab(AppTab.STOCK_AND_HISTORY) },
                             onMoveQueueItem = viewModel::onMoveQueueItem,
                             onCommitQueueReorder = viewModel::onCommitQueueReorder,
-                            onEditItem = { item -> inspectingItemId = item.id },
+                            onInspectItem = { item -> inspectingItemId = item.id },
+                            onDirectEditItem = viewModel::openEditSheet,
                             onMarkItemBought = viewModel::markItemBought,
+                            onArchiveItem = viewModel::archiveItem,
+                            onDeleteItem = viewModel::deleteItemFromQueue,
                             onRefreshPrices = viewModel::refreshQueuePrices,
                             onOpenBatchImport = viewModel::openBatchImportSheet,
                         )
@@ -167,6 +203,7 @@ fun BuyListAppRoot(
                             selectedSubTab = uiState.stockSubTab,
                             boughtRecurringItems = uiState.boughtRecurringItems,
                             boughtHistoryItems = uiState.boughtHistoryItems,
+                            archivedItems = uiState.archivedItems,
                             monthlyRecurringCostCents = uiState.monthlyRecurringCostCents,
                             hideTotal = uiState.hideQueueTotal,
                             listState = stockListState,
@@ -181,13 +218,15 @@ fun BuyListAppRoot(
                     AppTab.SETTINGS -> {
                         SettingsScreen(
                             colorSchemeMode = uiState.colorSchemeMode,
-                            hideQueueTotal = uiState.hideQueueTotal,
+                            storeDisplayMode = uiState.storeDisplayMode,
+                            autoCheckIntervalMinutes = uiState.autoCheckIntervalMinutes,
                             categories = uiState.categories,
                             updateState = uiState.updateState,
                             currentAppVersion = uiState.currentAppVersion,
                             listState = settingsListState,
                             onSelectColorSchemeMode = viewModel::setColorSchemeMode,
-                            onToggleHideQueueTotal = viewModel::toggleHideQueueTotal,
+                            onSelectStoreDisplayMode = viewModel::setStoreDisplayMode,
+                            onSelectAutoCheckIntervalMinutes = viewModel::setAutoCheckIntervalMinutes,
                             onCreateCategory = viewModel::createCategory,
                             onDeleteCategory = viewModel::deleteCategory,
                             onCheckForUpdates = viewModel::checkForAppUpdates,
@@ -196,7 +235,6 @@ fun BuyListAppRoot(
                             onExportBackupJson = viewModel::exportBackupJson,
                             onImportBackupJson = viewModel::importBackupJson,
                             onShareQueueText = viewModel::buildShareableQueueText,
-                            onOpenExpressiveLab = { showExpressiveLab = true },
                         )
                     }
                 }
@@ -246,18 +284,6 @@ fun BuyListAppRoot(
                         onMarkBought = { viewModel.markItemBought(target) },
                     )
                 }
-            }
-
-            AnimatedVisibility(
-                visible = showExpressiveLab,
-                enter = fadeIn(effectsSpec) + scaleIn(initialScale = 0.96f),
-                exit = fadeOut(effectsSpec) + scaleOut(targetScale = 0.96f),
-            ) {
-                ExpressiveLabScreen(
-                    currentColorSchemeMode = uiState.colorSchemeMode,
-                    onSelectColorSchemeMode = viewModel::setColorSchemeMode,
-                    onClose = { showExpressiveLab = false },
-                )
             }
         }
         }

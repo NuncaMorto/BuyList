@@ -7,6 +7,7 @@ import com.buylist.app.data.backup.BuyListBackupManager
 import com.buylist.app.data.preferences.AppPreferencesRepository
 import com.buylist.app.data.preferences.ColorSchemeMode
 import com.buylist.app.data.preferences.InMemoryAppPreferencesRepository
+import com.buylist.app.data.preferences.StoreDisplayMode
 import com.buylist.app.data.update.AppReleaseInfo
 import com.buylist.app.data.update.AppUpdateManager
 import com.buylist.app.data.update.NoOpAppUpdateManager
@@ -32,6 +33,8 @@ import com.buylist.app.ui.state.StockSubTab
 import com.buylist.app.ui.state.UiEffect
 import com.buylist.app.ui.util.formatPriceInputFromCents
 import com.buylist.app.ui.util.parsePriceInputToCents
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -41,6 +44,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -57,6 +62,7 @@ private data class FilterAndUiControls(
     val sheetState: AddEditSheetState? = null,
     val batchImportState: BatchImportSheetState? = null,
     val priceRefreshProgress: BatchPriceRefreshProgress = BatchPriceRefreshProgress(),
+    val isAutoChecking: Boolean = false,
 )
 
 class MainViewModel(
@@ -64,6 +70,7 @@ class MainViewModel(
     private val sharedLinkHolder: SharedLinkHolder,
     private val preferencesRepository: AppPreferencesRepository = InMemoryAppPreferencesRepository(),
     private val updateManager: AppUpdateManager = NoOpAppUpdateManager(),
+    private val computationDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) : ViewModel() {
 
     private val controls = MutableStateFlow(FilterAndUiControls())
@@ -74,19 +81,34 @@ class MainViewModel(
 
     private var previewDebounceJob: Job? = null
     private var previewFetchJob: Job? = null
+    private var autoCheckJob: Job? = null
     private var lastAutoFetchedUrl: String? = null
+    private var lastAutoCheckEpochMs: Long = 0L
 
-    private val repoStreams = combine(
+    private val itemStreams = combine(
         repository.observePriorityQueue(),
         repository.observeBoughtRecurringItems(),
         repository.observeBoughtHistory(),
-        repository.observeCategories(),
-        repository.observePriceSnapshots(),
-    ) { queue, boughtRecurring, boughtHistory, categories, priceSnapshots ->
-        RepoSnapshot(
+        repository.observeArchivedItems(),
+    ) { queue, boughtRecurring, boughtHistory, archived ->
+        ItemCollectionsSnapshot(
             queue = queue,
             boughtRecurring = boughtRecurring,
             boughtHistory = boughtHistory,
+            archived = archived,
+        )
+    }
+
+    private val repoStreams = combine(
+        itemStreams,
+        repository.observeCategories(),
+        repository.observePriceSnapshots(),
+    ) { items, categories, priceSnapshots ->
+        RepoSnapshot(
+            queue = items.queue,
+            boughtRecurring = items.boughtRecurring,
+            boughtHistory = items.boughtHistory,
+            archived = items.archived,
             categories = categories,
             priceSnapshots = priceSnapshots,
         )
@@ -162,6 +184,7 @@ class MainViewModel(
             totalQueueCount = repo.queue.size,
             boughtRecurringItems = repo.boughtRecurring,
             boughtHistoryItems = repo.boughtHistory,
+            archivedItems = repo.archived,
             categories = repo.categories,
             financialSummary = financialSummary,
             monthlyBudgetCents = prefs.monthlyBudgetCents,
@@ -170,18 +193,23 @@ class MainViewModel(
             monthlyRecurringCostCents = monthlyRecurringCostCents,
             priceSnapshotsByItemId = repo.priceSnapshots,
             priceRefreshProgress = ui.priceRefreshProgress,
+            isAutoChecking = ui.isAutoChecking,
             batchImportState = ui.batchImportState,
             sheetState = ui.sheetState,
             colorSchemeMode = prefs.colorSchemeMode,
             hideQueueTotal = prefs.hideQueueTotal,
+            storeDisplayMode = prefs.storeDisplayMode,
+            autoCheckIntervalMinutes = prefs.autoCheckIntervalMinutes,
             updateState = updateState,
             currentAppVersion = updateManager.currentVersionName,
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = MainUiState(currentAppVersion = updateManager.currentVersionName),
-    )
+    }
+        .flowOn(computationDispatcher)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = MainUiState(currentAppVersion = updateManager.currentVersionName),
+        )
 
     init {
         viewModelScope.launch {
@@ -317,18 +345,21 @@ class MainViewModel(
 
     fun refreshQueuePrices(onlyVisible: Boolean = false) {
         if (controls.value.priceRefreshProgress.isRunning) return
-        val targets = if (onlyVisible) {
-            uiState.value.visibleQueueItems
-        } else {
-            uiState.value.visibleQueueItems // fallback if full queue needed below
-        }.filter { it.url.isNotBlank() }
-
-        if (targets.isEmpty()) {
-            emitSnackbar("Nenhum item com link para atualizar.")
-            return
-        }
 
         viewModelScope.launch {
+            val sourceItems = if (onlyVisible) {
+                uiState.value.visibleQueueItems
+            } else {
+                runCatching { repository.observePriorityQueue().first() }
+                    .getOrDefault(uiState.value.visibleQueueItems)
+            }
+            val targets = sourceItems.filter { it.url.isNotBlank() }
+
+            if (targets.isEmpty()) {
+                emitSnackbar("Nenhum item com link para atualizar.")
+                return@launch
+            }
+
             val result = runCatching {
                 repository.refreshPricesBatch(
                     items = targets,
@@ -339,14 +370,18 @@ class MainViewModel(
             }.getOrNull()
 
             controls.update { it.copy(priceRefreshProgress = BatchPriceRefreshProgress()) }
+            lastAutoCheckEpochMs = System.currentTimeMillis()
             if (result != null) {
                 val summary = buildString {
-                    append("${result.updatedCount} ${if (result.updatedCount == 1) "preço atualizado" else "preços atualizados"}")
+                    append("${result.updatedCount} ${if (result.updatedCount == 1) "item atualizado" else "itens atualizados"}")
                     if (result.priceDropsCount > 0) {
                         append(" · ${result.priceDropsCount} caiu de preço!")
                     }
                     if (result.targetHitsCount > 0) {
                         append(" · ${result.targetHitsCount} no preço alvo!")
+                    }
+                    if (result.outOfStockCount > 0) {
+                        append(" · ${result.outOfStockCount} esgotado!")
                     }
                 }
                 emitSnackbar(summary)
@@ -356,8 +391,83 @@ class MainViewModel(
         }
     }
 
+    fun triggerAutoCheckIfStale(
+        force: Boolean = false,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ) {
+        if (controls.value.priceRefreshProgress.isRunning || controls.value.isAutoChecking) return
+        val intervalMinutes = preferencesRepository.preferences.value.autoCheckIntervalMinutes
+        if (!force && intervalMinutes <= 0) return
+
+        val cooldownMs = if (intervalMinutes > 0) {
+            minOf(AUTO_CHECK_MIN_COOLDOWN_MS, intervalMinutes * 60_000L)
+        } else {
+            AUTO_CHECK_MIN_COOLDOWN_MS
+        }
+        if (!force && lastAutoCheckEpochMs > 0L && (nowEpochMs - lastAutoCheckEpochMs) < cooldownMs) {
+            return
+        }
+
+        autoCheckJob?.cancel()
+        autoCheckJob = viewModelScope.launch {
+            val queueItems = runCatching { repository.observePriorityQueue().first() }
+                .getOrDefault(emptyList())
+            val targets = queueItems.filter { it.url.isNotBlank() }
+            if (targets.isEmpty()) {
+                lastAutoCheckEpochMs = nowEpochMs
+                return@launch
+            }
+
+            controls.update { it.copy(isAutoChecking = true) }
+            val result = runCatching {
+                repository.refreshPricesBatch(
+                    items = targets,
+                    nowEpochMs = nowEpochMs,
+                )
+            }.getOrNull()
+            lastAutoCheckEpochMs = nowEpochMs
+            controls.update { it.copy(isAutoChecking = false) }
+
+            if (result != null) {
+                val alerts = mutableListOf<String>()
+                if (result.outOfStockCount > 0) {
+                    alerts.add(
+                        if (result.outOfStockCount == 1) {
+                            "1 item esgotou"
+                        } else {
+                            "${result.outOfStockCount} itens esgotaram"
+                        },
+                    )
+                }
+                if (result.priceDropsCount > 0) {
+                    alerts.add(
+                        if (result.priceDropsCount == 1) {
+                            "1 item caiu de preço"
+                        } else {
+                            "${result.priceDropsCount} itens caíram de preço"
+                        },
+                    )
+                }
+                if (result.targetHitsCount > 0) {
+                    alerts.add("${result.targetHitsCount} no preço alvo!")
+                }
+                if (alerts.isNotEmpty()) {
+                    emitSnackbar("Verificação: ${alerts.joinToString(" · ")}")
+                }
+            }
+        }
+    }
+
     fun setColorSchemeMode(mode: ColorSchemeMode) {
         preferencesRepository.setColorSchemeMode(mode)
+    }
+
+    fun setStoreDisplayMode(mode: StoreDisplayMode) {
+        preferencesRepository.setStoreDisplayMode(mode)
+    }
+
+    fun setAutoCheckIntervalMinutes(minutes: Int) {
+        preferencesRepository.setAutoCheckIntervalMinutes(minutes)
     }
 
     fun exportBackupJson(onReady: (String) -> Unit) {
@@ -808,6 +918,44 @@ class MainViewModel(
         }
     }
 
+    fun archiveItem(item: BuyItem) {
+        viewModelScope.launch {
+            runCatching {
+                repository.archiveItem(item.id)
+            }.onSuccess {
+                emitSnackbar(
+                    message = "\"${item.title}\" arquivado.",
+                    actionLabel = "Desfazer",
+                    undoRestoreItemId = item.id,
+                )
+            }
+        }
+    }
+
+    fun deleteItemFromQueue(item: BuyItem) {
+        viewModelScope.launch {
+            runCatching {
+                repository.deleteItem(item.id)
+            }.onSuccess {
+                emitSnackbar(
+                    message = "\"${item.title}\" excluído.",
+                    actionLabel = "Desfazer",
+                    undoRestoreDeletedItem = item,
+                )
+            }
+        }
+    }
+
+    fun restoreDeletedItem(item: BuyItem) {
+        viewModelScope.launch {
+            runCatching {
+                repository.restoreDeletedItem(item)
+            }.onSuccess {
+                emitSnackbar("\"${item.title}\" restaurado!")
+            }
+        }
+    }
+
     fun deleteItem(item: BuyItem) {
         viewModelScope.launch {
             runCatching {
@@ -900,12 +1048,14 @@ class MainViewModel(
         message: String,
         actionLabel: String? = null,
         undoRestoreItemId: Long? = null,
+        undoRestoreDeletedItem: BuyItem? = null,
     ) {
         _effects.trySend(
             UiEffect.ShowSnackbar(
                 message = message,
                 actionLabel = actionLabel,
                 undoRestoreItemId = undoRestoreItemId,
+                undoRestoreDeletedItem = undoRestoreDeletedItem,
             ),
         )
     }
@@ -976,16 +1126,25 @@ class MainViewModel(
         return host.contains('.') && host.length >= 4
     }
 
+    private data class ItemCollectionsSnapshot(
+        val queue: List<BuyItem>,
+        val boughtRecurring: List<BuyItem>,
+        val boughtHistory: List<BuyItem>,
+        val archived: List<BuyItem>,
+    )
+
     private data class RepoSnapshot(
         val queue: List<BuyItem>,
         val boughtRecurring: List<BuyItem>,
         val boughtHistory: List<BuyItem>,
+        val archived: List<BuyItem>,
         val categories: List<Category>,
         val priceSnapshots: Map<Long, List<PriceSnapshot>> = emptyMap(),
     )
 
     companion object {
         private const val PREVIEW_DEBOUNCE_MS = 450L
+        private const val AUTO_CHECK_MIN_COOLDOWN_MS = 5 * 60_000L
         private val HTTP_URL_IN_TEXT_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 
         fun factory(
@@ -1004,6 +1163,7 @@ class MainViewModel(
                     sharedLinkHolder = sharedLinkHolder,
                     preferencesRepository = preferencesRepository,
                     updateManager = updateManager,
+                    computationDispatcher = Dispatchers.Default,
                 ) as T
             }
         }

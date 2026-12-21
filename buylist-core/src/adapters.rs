@@ -12,6 +12,7 @@ pub struct ExtractedFields {
     pub image_url: Option<String>,
     pub price_cents: Option<i64>,
     pub currency: Option<String>,
+    pub is_out_of_stock: Option<bool>,
 }
 
 impl ExtractedFields {
@@ -29,6 +30,9 @@ impl ExtractedFields {
             }
         } else if self.currency.is_none() {
             self.currency = other.currency;
+        }
+        if self.is_out_of_stock.is_none() {
+            self.is_out_of_stock = other.is_out_of_stock;
         }
     }
 
@@ -82,12 +86,127 @@ fn select_first_price(document: &Html, selectors: &[&str]) -> (Option<i64>, Opti
     (None, None)
 }
 
+fn first_url_from_srcset(raw: &str) -> Option<String> {
+    raw.split(',')
+        .filter_map(|part| part.trim().split_whitespace().next())
+        .map(str::trim)
+        .find(|u| !u.is_empty() && !u.starts_with("data:"))
+        .map(str::to_string)
+}
+
 fn select_first_image(document: &Html, selectors: &[(&str, &str)]) -> Option<String> {
     for (css, attr) in selectors {
         if let Some(val) = select_attr(document, css, attr) {
-            if !val.starts_with("data:") {
+            if *attr == "srcset" {
+                if let Some(first) = first_url_from_srcset(&val) {
+                    return Some(first);
+                }
+            } else if !val.starts_with("data:") {
                 return Some(val);
             }
+        }
+    }
+    None
+}
+
+fn find_json_bool_by_keys(val: &Value, keys: &[&str]) -> Option<bool> {
+    match val {
+        Value::Object(map) => {
+            for key in keys {
+                if let Some(Value::Bool(b)) = map.get(*key) {
+                    return Some(*b);
+                }
+            }
+            for child in map.values() {
+                if let Some(found) = find_json_bool_by_keys(child, keys) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(arr) => arr.iter().find_map(|item| find_json_bool_by_keys(item, keys)),
+        _ => None,
+    }
+}
+
+fn find_json_i64_by_keys(val: &Value, keys: &[&str]) -> Option<i64> {
+    match val {
+        Value::Object(map) => {
+            for key in keys {
+                if let Some(v) = map.get(*key) {
+                    if let Some(i) = v.as_i64() {
+                        return Some(i);
+                    }
+                }
+            }
+            for child in map.values() {
+                if let Some(found) = find_json_i64_by_keys(child, keys) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(arr) => arr.iter().find_map(|item| find_json_i64_by_keys(item, keys)),
+        _ => None,
+    }
+}
+
+fn shopee_cdn_url_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r#"(?i)https?://(?:[a-z0-9-]+\.)*(?:susercontent\.com|cf\.shopee\.[a-z.]+)/file/[A-Za-z0-9_.-]{10,}"#)
+            .expect("valid shopee cdn url regex")
+    })
+}
+
+fn shopee_media_hash_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r#""(?:image|cover|images)"\s*:\s*(?:\[\s*)?"((?:[a-z]{2}-\d+-[A-Za-z0-9_-]{8,}|[a-f0-9]{32})(?:\.[a-z0-9]{2,5})?)""#)
+            .expect("valid shopee hash regex")
+    })
+}
+
+fn aliexpress_cdn_url_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r#"(?i)(?:https?:)?//(?:[a-z0-9-]+\.)*(?:alicdn\.com|aliexpress-media\.com)/kf/[A-Za-z0-9_.-]{12,}\.(?:jpg|jpeg|png|webp)"#)
+            .expect("valid aliexpress cdn url regex")
+    })
+}
+
+fn extract_shopee_image_from_raw_html(raw_html: &str) -> Option<String> {
+    for m in shopee_cdn_url_regex().find_iter(raw_html) {
+        let candidate = m.as_str();
+        let lower = candidate.to_ascii_lowercase();
+        if !lower.contains("logo") && !lower.contains("_tn") {
+            return Some(candidate.to_string());
+        }
+    }
+    if let Some(m) = shopee_cdn_url_regex().find(raw_html) {
+        let candidate = m.as_str();
+        if !candidate.to_ascii_lowercase().contains("logo") {
+            return Some(candidate.to_string());
+        }
+    }
+    if let Some(caps) = shopee_media_hash_regex().captures(raw_html) {
+        if let Some(hash) = caps.get(1).map(|m| m.as_str()) {
+            return Some(normalize_shopee_image(hash.to_string()));
+        }
+    }
+    None
+}
+
+fn extract_aliexpress_image_from_raw_html(raw_html: &str) -> Option<String> {
+    for m in aliexpress_cdn_url_regex().find_iter(raw_html) {
+        let candidate = m.as_str();
+        let lower = candidate.to_ascii_lowercase();
+        if !lower.contains("logo")
+            && !lower.contains("_50x50")
+            && !lower.contains("_80x80")
+            && !lower.contains("48x48")
+        {
+            return Some(candidate.to_string());
         }
     }
     None
@@ -344,11 +463,30 @@ fn extract_amazon_br(document: &Html) -> ExtractedFields {
         }
     }
 
+    let is_out_of_stock = select_first_text(document, &["#availability", "#outOfStock"]).and_then(|t| {
+        let lower = t.to_ascii_lowercase();
+        if lower.contains("não disponível")
+            || lower.contains("nao disponivel")
+            || lower.contains("indisponível")
+            || lower.contains("indisponivel")
+            || lower.contains("fora de estoque")
+            || lower.contains("currently unavailable")
+            || lower.contains("out of stock")
+        {
+            Some(true)
+        } else if lower.contains("em estoque") || lower.contains("in stock") {
+            Some(false)
+        } else {
+            None
+        }
+    });
+
     ExtractedFields {
         title,
         image_url,
         price_cents,
         currency,
+        is_out_of_stock,
     }
 }
 
@@ -409,11 +547,40 @@ fn extract_mercado_livre(document: &Html) -> ExtractedFields {
         }
     }
 
+    let is_out_of_stock = select_first_text(
+        document,
+        &[
+            ".ui-pdp-message",
+            ".andes-message__text",
+            ".ui-pdp-buybox__quantity__available",
+            ".ui-pdp-stock-information__title",
+        ],
+    )
+    .and_then(|t| {
+        let lower = t.to_ascii_lowercase();
+        if lower.contains("anúncio pausado")
+            || lower.contains("anuncio pausado")
+            || lower.contains("publicação pausada")
+            || lower.contains("publicacao pausada")
+            || lower.contains("sem estoque")
+            || lower.contains("produto indisponível")
+            || lower.contains("produto indisponivel")
+            || lower.contains("esgotado")
+        {
+            Some(true)
+        } else if lower.contains("estoque disponível") || lower.contains("disponível") {
+            Some(false)
+        } else {
+            None
+        }
+    });
+
     ExtractedFields {
         title,
         image_url,
         price_cents,
         currency,
+        is_out_of_stock,
     }
 }
 
@@ -480,6 +647,22 @@ fn find_shopee_price(val: &Value, keys: &[&str]) -> Option<i64> {
 }
 
 fn extract_shopee_from_json(val: &Value) -> ExtractedFields {
+    let mut is_out_of_stock = find_json_bool_by_keys(val, &["is_sold_out", "soldOut"])
+        .filter(|&b| b);
+    if is_out_of_stock.is_none() {
+        if let Some(status) = find_json_string_by_keys(val, &["item_status", "itemStatus"]) {
+            let up = status.to_ascii_uppercase();
+            if up == "SOLD_OUT" || up == "BANNED" || up == "DELETED" || up == "UNLIST" {
+                is_out_of_stock = Some(true);
+            }
+        }
+    }
+    if is_out_of_stock.is_none() {
+        if let Some(stock) = find_json_i64_by_keys(val, &["normal_stock", "stock"]) {
+            is_out_of_stock = Some(stock <= 0);
+        }
+    }
+
     ExtractedFields {
         title: find_json_string_by_keys(val, &["name", "title", "productName", "item_name"]),
         price_cents: find_shopee_price(
@@ -495,6 +678,7 @@ fn extract_shopee_from_json(val: &Value) -> ExtractedFields {
         image_url: find_json_image_by_keys(val, &["image", "images", "imageUrl", "cover"])
             .map(normalize_shopee_image),
         currency: find_json_string_by_keys(val, &["currency"]).map(|c| c.to_ascii_uppercase()),
+        is_out_of_stock,
     }
 }
 
@@ -548,12 +732,38 @@ fn extract_shopee(document: &Html, raw_html: &str) -> ExtractedFields {
         fields.image_url = select_first_image(
             document,
             &[
+                (r#"meta[name="buylist:image"]"#, "content"),
                 (r#"img[src*="susercontent.com/file/"]"#, "src"),
+                (r#"img[data-src*="susercontent.com/file/"]"#, "data-src"),
+                (r#"img[srcset*="susercontent.com/file/"]"#, "srcset"),
+                (r#"picture source[srcset*="susercontent.com/file/"]"#, "srcset"),
                 (r#"img[src*="cf.shopee"]"#, "src"),
+                (r#"img[data-src*="cf.shopee"]"#, "data-src"),
                 (".product-image img", "src"),
             ],
         )
+        .or_else(|| extract_shopee_image_from_raw_html(raw_html))
         .map(normalize_shopee_image);
+    }
+    if fields.is_out_of_stock.is_none() {
+        if let Some(status_text) = select_first_text(
+            document,
+            &[
+                r#"[data-testid="pdp-sold-out"]"#,
+                ".product-not-exist__text",
+                ".shopee-button-solid--disabled",
+            ],
+        ) {
+            let lower = status_text.to_ascii_lowercase();
+            if lower.contains("esgotado")
+                || lower.contains("sold out")
+                || lower.contains("indisponível")
+                || lower.contains("indisponivel")
+                || lower.contains("não existe")
+            {
+                fields.is_out_of_stock = Some(true);
+            }
+        }
     }
 
     fields
@@ -563,7 +773,18 @@ fn extract_aliexpress_from_json(val: &Value) -> ExtractedFields {
     let title = find_json_string_by_keys(val, &["subject", "productTitle", "origTitle", "title"]);
     let image_url = find_json_image_by_keys(
         val,
-        &["imagePathList", "summImagePathList", "imageUrl", "imgUrl", "image"],
+        &[
+            "imagePathList",
+            "summImagePathList",
+            "skuPropertyImagePath",
+            "skuPropertyImageSummPath",
+            "mainImage",
+            "picUrl",
+            "coverUrl",
+            "imageUrl",
+            "imgUrl",
+            "image",
+        ],
     );
 
     let mut price_cents = None;
@@ -602,11 +823,23 @@ fn extract_aliexpress_from_json(val: &Value) -> ExtractedFields {
             .map(|c| c.to_ascii_uppercase());
     }
 
+    let mut is_out_of_stock = find_json_i64_by_keys(val, &["totalAvailQuantity", "availQuantity"])
+        .map(|qty| qty <= 0);
+    if is_out_of_stock.is_none() {
+        if let Some(status) = find_json_string_by_keys(val, &["status", "itemStatus"]) {
+            let lower = status.to_ascii_lowercase();
+            if lower == "offline" || lower == "sold_out" || lower == "soldout" {
+                is_out_of_stock = Some(true);
+            }
+        }
+    }
+
     ExtractedFields {
         title,
         image_url,
         price_cents,
         currency,
+        is_out_of_stock,
     }
 }
 
@@ -644,11 +877,19 @@ fn extract_aliexpress(document: &Html, raw_html: &str) -> ExtractedFields {
         fields.image_url = select_first_image(
             document,
             &[
+                (r#"meta[name="buylist:image"]"#, "content"),
                 (r#"img[src*="alicdn.com/kf/"]"#, "src"),
+                (r#"img[data-src*="alicdn.com/kf/"]"#, "data-src"),
+                (r#"img[data-original*="alicdn.com/kf/"]"#, "data-original"),
+                (r#"img[srcset*="alicdn.com/kf/"]"#, "srcset"),
                 (r#"img[src*="aliexpress-media.com/kf/"]"#, "src"),
+                (r#"img[data-src*="aliexpress-media.com/kf/"]"#, "data-src"),
+                (r#"img[srcset*="aliexpress-media.com/kf/"]"#, "srcset"),
                 (r#"[class*="image-view"] img"#, "src"),
+                (r#"[class*="slider--img"] img"#, "src"),
             ],
-        );
+        )
+        .or_else(|| extract_aliexpress_image_from_raw_html(raw_html));
     }
     if fields.price_cents.is_none() {
         let (p, c) = select_first_price(
@@ -688,6 +929,12 @@ fn extract_vtex_retail(document: &Html, raw_html: &str) -> ExtractedFields {
         );
         fields.image_url =
             find_json_image_by_keys(&next_data, &["imageUrl", "image", "images", "thumbnail"]);
+        fields.is_out_of_stock = find_json_bool_by_keys(&next_data, &["IsAvailable", "isAvailable"])
+            .map(|avail| !avail)
+            .or_else(|| {
+                find_json_i64_by_keys(&next_data, &["AvailableQuantity", "availableQuantity"])
+                    .map(|q| q <= 0)
+            });
     }
 
     if !fields.has_primary() || fields.image_url.is_none() {
@@ -702,6 +949,12 @@ fn extract_vtex_retail(document: &Html, raw_html: &str) -> ExtractedFields {
                             &["spotPrice", "sellingPrice", "Price", "lowPrice", "highPrice"],
                         ),
                         currency: Some("BRL".to_string()),
+                        is_out_of_stock: find_json_bool_by_keys(&val, &["IsAvailable", "isAvailable"])
+                            .map(|avail| !avail)
+                            .or_else(|| {
+                                find_json_i64_by_keys(&val, &["AvailableQuantity", "availableQuantity"])
+                                    .map(|q| q <= 0)
+                            }),
                     };
                     fields.merge(state_fields);
                 }
@@ -867,12 +1120,15 @@ fn extract_terabyteshop(document: &Html) -> ExtractedFields {
         document,
         &["#valVista", ".val-prod", "#valParc", ".prod-new-price"],
     );
+    let is_out_of_stock = select_first_text(document, &["#indisponivel", ".prod-indisponivel", ".avise-me"])
+        .map(|_| true);
 
     ExtractedFields {
         title,
         image_url,
         price_cents,
         currency,
+        is_out_of_stock,
     }
 }
 

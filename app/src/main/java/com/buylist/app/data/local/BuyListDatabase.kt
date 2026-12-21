@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [BuyItemEntity::class, CategoryEntity::class, PriceSnapshotEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 @TypeConverters(BuyListConverters::class)
@@ -49,13 +49,20 @@ abstract class BuyListDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE buy_items ADD COLUMN isOutOfStock INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE buy_items ADD COLUMN lastCheckedAt INTEGER")
+            }
+        }
+
         fun create(context: Context): BuyListDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 BuyListDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

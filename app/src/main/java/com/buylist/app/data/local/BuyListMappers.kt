@@ -42,6 +42,8 @@ fun BuyItemEntity.toModel(): BuyItem =
         lastBoughtAt = lastBoughtAt,
         nextDueAt = nextDueAt,
         notes = notes,
+        isOutOfStock = isOutOfStock,
+        lastCheckedAt = lastCheckedAt,
         createdAt = createdAt,
         updatedAt = updatedAt,
     )
@@ -66,6 +68,8 @@ fun BuyItem.toEntity(): BuyItemEntity =
         lastBoughtAt = lastBoughtAt,
         nextDueAt = nextDueAt,
         notes = notes,
+        isOutOfStock = isOutOfStock,
+        lastCheckedAt = lastCheckedAt,
         createdAt = createdAt,
         updatedAt = updatedAt,
     )

@@ -103,8 +103,11 @@ fun PriorityQueueScreen(
     onOpenStockTab: () -> Unit,
     onMoveQueueItem: (fromIndex: Int, toIndex: Int) -> Unit,
     onCommitQueueReorder: () -> Unit,
-    onEditItem: (BuyItem) -> Unit,
+    onInspectItem: (BuyItem) -> Unit,
+    onDirectEditItem: (BuyItem) -> Unit,
     onMarkItemBought: (BuyItem) -> Unit,
+    onArchiveItem: (BuyItem) -> Unit = {},
+    onDeleteItem: (BuyItem) -> Unit = {},
     onRefreshPrices: (onlyVisible: Boolean) -> Unit = {},
     onOpenBatchImport: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -135,10 +138,10 @@ fun PriorityQueueScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        item(key = "editorial_header") {
+        item(key = "editorial_header", contentType = "header") {
             EditorialQueueHeader(
-                isRefreshingPrices = uiState.priceRefreshProgress.isRunning,
-                hasItemsWithLinks = uiState.visibleQueueItems.any { it.url.isNotBlank() },
+                isRefreshingPrices = uiState.priceRefreshProgress.isRunning || uiState.isAutoChecking,
+                hasItemsWithLinks = uiState.visibleQueueItems.any { it.url.isNotBlank() } || uiState.totalQueueCount > 0,
                 onRefreshAllPrices = { onRefreshPrices(false) },
                 onRefreshVisiblePrices = { onRefreshPrices(true) },
                 onOpenBatchImport = onOpenBatchImport,
@@ -147,7 +150,7 @@ fun PriorityQueueScreen(
         }
 
         if (uiState.priceRefreshProgress.isRunning) {
-            item(key = "price_refresh_banner") {
+            item(key = "price_refresh_banner", contentType = "banner") {
                 val progress = uiState.priceRefreshProgress
                 Surface(
                     shape = RoundedCornerShape(22.dp),
@@ -186,7 +189,45 @@ fun PriorityQueueScreen(
             }
         }
 
-        item(key = "mode_switcher") {
+        if (uiState.outOfStockQueueCount > 0 && !shoppingDayMode) {
+            item(key = "out_of_stock_banner", contentType = "banner") {
+                val count = uiState.outOfStockQueueCount
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = BuyListIcons.OutOfStock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = if (count == 1) {
+                                "1 item esgotado · Arraste para a direita para arquivar ou esquerda para excluir."
+                            } else {
+                                "$count itens esgotados · Arraste para a direita para arquivar ou esquerda para excluir."
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "mode_switcher", contentType = "switcher") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -397,23 +438,20 @@ fun PriorityQueueScreen(
             itemsIndexed(
                 items = uiState.visibleQueueItems,
                 key = { _, item -> "shop_${item.id}" },
+                contentType = { _, _ -> "shopping_card" },
             ) { index, item ->
-                val dismissState = rememberSwipeToDismissBoxState(
-                    confirmValueChange = { value ->
-                        if (value == SwipeToDismissBoxValue.StartToEnd) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            boughtInSessionCount += 1
-                            onMarkItemBought(item)
-                            true
-                        } else {
-                            false
-                        }
-                    },
-                )
+                val dismissState = rememberSwipeToDismissBoxState()
                 val budgetFit = simulation?.let { item.id in it.includedIds }
                 SwipeToDismissBox(
                     state = dismissState,
                     enableDismissFromEndToStart = false,
+                    onDismiss = { value ->
+                        if (value == SwipeToDismissBoxValue.StartToEnd) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            boughtInSessionCount += 1
+                            onMarkItemBought(item)
+                        }
+                    },
                     backgroundContent = {
                         Box(
                             modifier = Modifier
@@ -450,11 +488,13 @@ fun PriorityQueueScreen(
                         position = segmentedCardPosition(index = index, totalCount = totalCount),
                         isDragging = false,
                         dragHandleModifier = Modifier,
-                        onEdit = { onEditItem(item) },
+                        onEdit = { onInspectItem(item) },
+                        onDirectEdit = { onDirectEditItem(item) },
                         onMarkBought = {
                             boughtInSessionCount += 1
                             onMarkItemBought(item)
                         },
+                        storeDisplayMode = uiState.storeDisplayMode,
                         budgetFit = budgetFit,
                         showDragHandle = false,
                         priceSnapshots = uiState.priceSnapshotsByItemId[item.id].orEmpty(),
@@ -473,7 +513,7 @@ fun PriorityQueueScreen(
                         0L
                     }
                 }
-                item(key = "store_header_$store") {
+                item(key = "store_header_$store", contentType = "store_header") {
                     StoreGroupHeader(
                         storeName = store,
                         itemCount = storeItems.size,
@@ -485,22 +525,37 @@ fun PriorityQueueScreen(
                 itemsIndexed(
                     items = storeItems,
                     key = { _, item -> item.id },
+                    contentType = { _, _ -> "queue_card" },
                 ) { index, item ->
                     val budgetFit = simulation?.let { item.id in it.includedIds }
-                    BuyItemCard(
-                        item = item,
-                        rankNumber = item.priorityRank + 1,
-                        category = item.categoryId?.let { categoriesById[it] },
-                        position = segmentedCardPosition(index = index, totalCount = storeItems.size),
-                        isDragging = false,
-                        dragHandleModifier = Modifier,
-                        onEdit = { onEditItem(item) },
-                        onMarkBought = { onMarkItemBought(item) },
-                        budgetFit = budgetFit,
-                        showDragHandle = false,
-                        priceSnapshots = uiState.priceSnapshotsByItemId[item.id].orEmpty(),
+                    QueueSwipeActionWrapper(
+                        enabled = true,
+                        onArchive = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onArchiveItem(item)
+                        },
+                        onDelete = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onDeleteItem(item)
+                        },
                         modifier = Modifier.animateItem(),
-                    )
+                    ) {
+                        BuyItemCard(
+                            item = item,
+                            rankNumber = item.priorityRank + 1,
+                            category = item.categoryId?.let { categoriesById[it] },
+                            position = segmentedCardPosition(index = index, totalCount = storeItems.size),
+                            isDragging = false,
+                            dragHandleModifier = Modifier,
+                            onEdit = { onInspectItem(item) },
+                            onDirectEdit = { onDirectEditItem(item) },
+                            onMarkBought = { onMarkItemBought(item) },
+                            storeDisplayMode = uiState.storeDisplayMode,
+                            budgetFit = budgetFit,
+                            showDragHandle = false,
+                            priceSnapshots = uiState.priceSnapshotsByItemId[item.id].orEmpty(),
+                        )
+                    }
                 }
             }
         } else {
@@ -510,6 +565,7 @@ fun PriorityQueueScreen(
             itemsIndexed(
                 items = uiState.visibleQueueItems,
                 key = { _, item -> item.id },
+                contentType = { _, _ -> "queue_card" },
             ) { index, item ->
                 val isDragging = canDrag && draggingItemId == item.id
                 val position = segmentedCardPosition(index = index, totalCount = totalCount)
@@ -575,18 +631,16 @@ fun PriorityQueueScreen(
                     Modifier.animateItem()
                 }
 
-                BuyItemCard(
-                    item = item,
-                    rankNumber = index + 1,
-                    category = item.categoryId?.let { categoriesById[it] },
-                    position = position,
-                    isDragging = isDragging,
-                    dragHandleModifier = dragHandleModifier,
-                    onEdit = { onEditItem(item) },
-                    onMarkBought = { onMarkItemBought(item) },
-                    budgetFit = budgetFit,
-                    showDragHandle = canDrag,
-                    priceSnapshots = uiState.priceSnapshotsByItemId[item.id].orEmpty(),
+                QueueSwipeActionWrapper(
+                    enabled = draggingItemId == null,
+                    onArchive = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onArchiveItem(item)
+                    },
+                    onDelete = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onDeleteItem(item)
+                    },
                     modifier = itemPlacementModifier
                         .zIndex(if (isDragging) 2f else 0f)
                         .graphicsLayer {
@@ -594,9 +648,108 @@ fun PriorityQueueScreen(
                             scaleX = if (isDragging) 1.02f else 1f
                             scaleY = if (isDragging) 1.02f else 1f
                         },
-                )
+                ) {
+                    BuyItemCard(
+                        item = item,
+                        rankNumber = index + 1,
+                        category = item.categoryId?.let { categoriesById[it] },
+                        position = position,
+                        isDragging = isDragging,
+                        dragHandleModifier = dragHandleModifier,
+                        onEdit = { onInspectItem(item) },
+                        onDirectEdit = { onDirectEditItem(item) },
+                        onMarkBought = { onMarkItemBought(item) },
+                        storeDisplayMode = uiState.storeDisplayMode,
+                        budgetFit = budgetFit,
+                        showDragHandle = canDrag,
+                        priceSnapshots = uiState.priceSnapshotsByItemId[item.id].orEmpty(),
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun QueueSwipeActionWrapper(
+    enabled: Boolean,
+    onArchive: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val dismissState = rememberSwipeToDismissBoxState()
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = enabled,
+        enableDismissFromEndToStart = enabled,
+        onDismiss = { value ->
+            when (value) {
+                SwipeToDismissBoxValue.StartToEnd -> onArchive()
+                SwipeToDismissBoxValue.EndToStart -> onDelete()
+                SwipeToDismissBoxValue.Settled -> Unit
+            }
+        },
+        backgroundContent = {
+            val direction = dismissState.dismissDirection
+            val isArchive = direction == SwipeToDismissBoxValue.StartToEnd
+            val bgColor by animateColorAsState(
+                targetValue = when (direction) {
+                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.tertiaryContainer
+                    SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
+                    SwipeToDismissBoxValue.Settled -> MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                label = "queueSwipeBg",
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(bgColor)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = if (isArchive) Alignment.CenterStart else Alignment.CenterEnd,
+            ) {
+                if (direction == SwipeToDismissBoxValue.StartToEnd) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = BuyListIcons.Archive,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        Text(
+                            text = "Arquivar",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                    }
+                } else if (direction == SwipeToDismissBoxValue.EndToStart) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Excluir",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Icon(
+                            imageVector = BuyListIcons.Delete,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            }
+        },
+        modifier = modifier,
+    ) {
+        content()
     }
 }
 

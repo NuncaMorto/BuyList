@@ -46,6 +46,9 @@ data class BuyItemEntity(
     val lastBoughtAt: Long? = null,
     val nextDueAt: Long? = null,
     val notes: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val isOutOfStock: Boolean = false,
+    val lastCheckedAt: Long? = null,
     val createdAt: Long,
     val updatedAt: Long,
 )

@@ -24,6 +24,9 @@ interface BuyItemDao {
     @Query("SELECT * FROM buy_items WHERE status = 'BOUGHT' AND kind != 'RECURRING' ORDER BY lastBoughtAt DESC, updatedAt DESC")
     fun observeBoughtHistory(): Flow<List<BuyItemEntity>>
 
+    @Query("SELECT * FROM buy_items WHERE status = 'ARCHIVED' ORDER BY updatedAt DESC")
+    fun observeArchivedItems(): Flow<List<BuyItemEntity>>
+
     @Query("SELECT * FROM buy_items WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): BuyItemEntity?
 

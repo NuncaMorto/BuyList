@@ -63,6 +63,9 @@ class OfflineBuyListRepository(
     override fun observeBoughtHistory(): Flow<List<BuyItem>> =
         buyItemDao.observeBoughtHistory().map { entities -> entities.map { it.toModel() } }
 
+    override fun observeArchivedItems(): Flow<List<BuyItem>> =
+        buyItemDao.observeArchivedItems().map { entities -> entities.map { it.toModel() } }
+
     override fun observeCategories(): Flow<List<Category>> =
         categoryDao.observeAll().map { entities -> entities.map { it.toModel() } }
 
@@ -222,6 +225,53 @@ class OfflineBuyListRepository(
         }
     }
 
+    override suspend fun archiveItem(itemId: Long, nowEpochMs: Long) {
+        withContext(ioDispatcher) {
+            transactionRunner.run {
+                val item = buyItemDao.getById(itemId) ?: return@run
+                buyItemDao.update(
+                    item.copy(
+                        status = ItemStatus.ARCHIVED,
+                        updatedAt = nowEpochMs,
+                    ),
+                )
+            }
+        }
+    }
+
+    override suspend fun restoreDeletedItem(item: BuyItem) {
+        withContext(ioDispatcher) {
+            transactionRunner.run {
+                buyItemDao.upsert(
+                    BuyItemEntity(
+                        id = 0L,
+                        title = item.title,
+                        url = item.url,
+                        storeName = item.storeName,
+                        imageUrl = item.imageUrl,
+                        priceCents = item.priceCents,
+                        targetPriceCents = item.targetPriceCents,
+                        currency = item.currency,
+                        quantity = item.quantity.coerceIn(1, 999),
+                        kind = item.kind,
+                        categoryId = item.categoryId,
+                        priorityRank = item.priorityRank,
+                        status = item.status,
+                        recurrenceMode = item.recurrenceMode,
+                        recurrenceIntervalDays = item.recurrenceIntervalDays,
+                        lastBoughtAt = item.lastBoughtAt,
+                        nextDueAt = item.nextDueAt,
+                        notes = item.notes,
+                        isOutOfStock = item.isOutOfStock,
+                        lastCheckedAt = item.lastCheckedAt,
+                        createdAt = item.createdAt,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+    }
+
     override suspend fun updatePriorityOrder(orderedItemIds: List<Long>) {
         withContext(ioDispatcher) {
             buyItemDao.reorderItems(orderedItemIds)
@@ -329,34 +379,69 @@ class OfflineBuyListRepository(
                     semaphore.withPermit {
                         val preview = coreBridge.fetchProductPreviewFast(item.url).getOrNull()
                         val newPrice = preview?.priceCents?.takeIf { it > 0L }
+                        val newImage = preview?.imageUrl?.takeIf { it.isNotBlank() }
                         var updated = false
                         var dropped = false
                         var targetHit = false
+                        var becameOutOfStock = false
+                        var imageRecovered = false
 
-                        if (preview != null && newPrice != null) {
+                        if (preview != null) {
                             val previousPrice = item.priceCents
                             val currentEntity = buyItemDao.getById(item.id)
                             if (currentEntity != null) {
+                                val resolvedImage = currentEntity.imageUrl?.takeIf { it.isNotBlank() } ?: newImage
+                                if (currentEntity.imageUrl.isNullOrBlank() && !resolvedImage.isNullOrBlank()) {
+                                    imageRecovered = true
+                                }
+                                val hasMeaningfulPayload =
+                                    newPrice != null ||
+                                        preview.isOutOfStock ||
+                                        preview.extractionSource != "url_only"
+                                val nextOutOfStock = if (hasMeaningfulPayload) {
+                                    preview.isOutOfStock
+                                } else {
+                                    currentEntity.isOutOfStock
+                                }
+                                if (!currentEntity.isOutOfStock && nextOutOfStock) {
+                                    becameOutOfStock = true
+                                }
+
                                 val nextEntity = currentEntity.copy(
-                                    priceCents = newPrice,
-                                    currency = preview.currency.ifBlank { currentEntity.currency },
-                                    imageUrl = currentEntity.imageUrl ?: preview.imageUrl,
-                                    updatedAt = nowEpochMs,
+                                    priceCents = newPrice ?: currentEntity.priceCents,
+                                    currency = if (newPrice != null && preview.currency.isNotBlank()) {
+                                        preview.currency
+                                    } else {
+                                        currentEntity.currency
+                                    },
+                                    imageUrl = resolvedImage,
+                                    isOutOfStock = nextOutOfStock,
+                                    lastCheckedAt = nowEpochMs,
+                                    updatedAt = if (newPrice != null || imageRecovered || nextOutOfStock != currentEntity.isOutOfStock) {
+                                        nowEpochMs
+                                    } else {
+                                        currentEntity.updatedAt
+                                    },
                                 )
                                 buyItemDao.update(nextEntity)
-                                recordSnapshotIfChanged(
-                                    itemId = item.id,
-                                    priceCents = newPrice,
-                                    currency = nextEntity.currency,
-                                    recordedAt = nowEpochMs,
-                                )
-                                updated = true
-                                if (previousPrice != null && newPrice < previousPrice) {
-                                    dropped = true
-                                }
-                                val target = currentEntity.targetPriceCents
-                                if (target != null && newPrice <= target) {
-                                    targetHit = true
+
+                                if (newPrice != null) {
+                                    recordSnapshotIfChanged(
+                                        itemId = item.id,
+                                        priceCents = newPrice,
+                                        currency = nextEntity.currency,
+                                        recordedAt = nowEpochMs,
+                                    )
+                                    updated = true
+                                    if (previousPrice != null && newPrice < previousPrice) {
+                                        dropped = true
+                                    }
+                                    val target = currentEntity.targetPriceCents
+                                    if (target != null && newPrice <= target) {
+                                        targetHit = true
+                                    }
+                                } else if (imageRecovered || becameOutOfStock) {
+                                    updated = true
                                 }
                             }
                         }
@@ -367,7 +452,9 @@ class OfflineBuyListRepository(
                                 updatedCount = progress.updatedCount + if (updated) 1 else 0,
                                 priceDropsCount = progress.priceDropsCount + if (dropped) 1 else 0,
                                 targetHitsCount = progress.targetHitsCount + if (targetHit) 1 else 0,
-                                failedCount = progress.failedCount + if (!updated) 1 else 0,
+                                outOfStockCount = progress.outOfStockCount + if (becameOutOfStock) 1 else 0,
+                                imagesRecoveredCount = progress.imagesRecoveredCount + if (imageRecovered) 1 else 0,
+                                failedCount = progress.failedCount + if (!updated && preview == null) 1 else 0,
                             )
                             onProgress(progress)
                         }
@@ -471,7 +558,8 @@ class OfflineBuyListRepository(
         val active = buyItemDao.observeActiveQueue().first().map { it.toModel() }
         val recurring = buyItemDao.observeBoughtRecurring().first().map { it.toModel() }
         val history = buyItemDao.observeBoughtHistory().first().map { it.toModel() }
-        val allItems = (active + recurring + history).distinctBy { it.id }
+        val archived = buyItemDao.observeArchivedItems().first().map { it.toModel() }
+        val allItems = (active + recurring + history + archived).distinctBy { it.id }
         val snapshots = priceSnapshotDao?.getAllSnapshot()?.map { it.toModel() }.orEmpty()
 
         BuyListBackupManager.encodeToJson(
@@ -534,6 +622,8 @@ class OfflineBuyListRepository(
                             lastBoughtAt = item.lastBoughtAt,
                             nextDueAt = item.nextDueAt,
                             notes = item.notes,
+                            isOutOfStock = item.isOutOfStock,
+                            lastCheckedAt = item.lastCheckedAt,
                             createdAt = item.createdAt,
                             updatedAt = item.updatedAt,
                         ),

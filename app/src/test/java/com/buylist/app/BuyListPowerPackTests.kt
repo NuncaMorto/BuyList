@@ -4,6 +4,7 @@ import com.buylist.app.data.backup.BuyListBackupManager
 import com.buylist.app.data.backup.BuyListBackupPayload
 import com.buylist.app.data.ffi.fallbackComputeMonthlyRecurringCostCents
 import com.buylist.app.data.ffi.fallbackSimulateBudget
+import com.buylist.app.data.preferences.ColorSchemeMode
 import com.buylist.app.model.BudgetStrategy
 import com.buylist.app.model.BuyItem
 import com.buylist.app.model.Category
@@ -11,7 +12,10 @@ import com.buylist.app.model.ItemKind
 import com.buylist.app.model.PriceSnapshot
 import com.buylist.app.model.RecurrenceMode
 import com.buylist.app.ui.components.computePriceDeltaPercent
+import com.buylist.app.ui.theme.storeBrandColor
+import com.buylist.app.ui.theme.swatchColors
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -142,5 +146,40 @@ class BuyListPowerPackTests {
         val monthly = fallbackComputeMonthlyRecurringCostCents(items)
         // R$ 100 every 15 days = R$ 200 / month
         assertEquals(20_000L, monthly)
+    }
+
+    @Test
+    fun themesCountAndStoreBrandColorsAreConsistent() {
+        assertEquals(13, ColorSchemeMode.entries.size)
+        assertEquals(12, ColorSchemeMode.staticPalettes.size)
+        ColorSchemeMode.entries.forEach { mode ->
+            assertNotNull(mode.swatchColors())
+            assertEquals(mode, ColorSchemeMode.fromStorageKey(mode.storageKey))
+        }
+
+        assertNotNull(storeBrandColor("Shopee", darkTheme = false))
+        assertNotNull(storeBrandColor("AliExpress", darkTheme = true))
+        assertNotNull(storeBrandColor("Amazon", darkTheme = false))
+        assertNotNull(storeBrandColor("Mercado Livre", darkTheme = true))
+        assertNotNull(storeBrandColor("Loja Qualquer", darkTheme = false))
+        assertNull(storeBrandColor("   ", darkTheme = false))
+    }
+
+    @Test
+    fun backupPreservesOutOfStockAndLastCheckedAt() {
+        val payload = BuyListBackupPayload(
+            exportedAtMs = 1_700_000_000_000L,
+            categories = emptyList(),
+            items = listOf(
+                sampleItem(id = 7L, title = "GPU RTX", priceCents = 250_000L).copy(
+                    isOutOfStock = true,
+                    lastCheckedAt = 1_700_000_000_500L,
+                ),
+            ),
+            priceSnapshots = emptyList(),
+        )
+        val decoded = BuyListBackupManager.decodeFromJson(BuyListBackupManager.encodeToJson(payload)).getOrThrow()
+        assertTrue(decoded.items.single().isOutOfStock)
+        assertEquals(1_700_000_000_500L, decoded.items.single().lastCheckedAt)
     }
 }

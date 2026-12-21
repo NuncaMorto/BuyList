@@ -1207,6 +1207,67 @@ object BuyListIcons {
         }
     }
 
+    val Archive: ImageVector by lazy {
+        roundedIcon("Archive") {
+            moveTo(20.54f, 5.23f)
+            lineTo(19.15f, 3.55f)
+            curveTo(18.88f, 3.21f, 18.47f, 3f, 18f, 3f)
+            horizontalLineTo(6f)
+            curveTo(5.53f, 3f, 5.12f, 3.21f, 4.84f, 3.55f)
+            lineTo(3.46f, 5.23f)
+            curveTo(3.17f, 5.57f, 3f, 6.02f, 3f, 6.5f)
+            verticalLineTo(19f)
+            curveTo(3f, 20.1f, 3.9f, 21f, 5f, 21f)
+            horizontalLineTo(19f)
+            curveTo(20.1f, 21f, 21f, 20.1f, 21f, 19f)
+            verticalLineTo(6.5f)
+            curveTo(21f, 6.02f, 20.83f, 5.57f, 20.54f, 5.23f)
+            close()
+            moveTo(12f, 17.5f)
+            lineTo(6.5f, 12f)
+            horizontalLineTo(10f)
+            verticalLineTo(10f)
+            horizontalLineTo(14f)
+            verticalLineTo(12f)
+            horizontalLineTo(17.5f)
+            lineTo(12f, 17.5f)
+            close()
+            moveTo(5.12f, 5f)
+            lineTo(5.93f, 4f)
+            horizontalLineTo(17.93f)
+            lineTo(18.87f, 5f)
+            horizontalLineTo(5.12f)
+            close()
+        }
+    }
+
+    val OutOfStock: ImageVector by lazy {
+        roundedIcon("OutOfStock") {
+            moveTo(4.47f, 21f)
+            horizontalLineTo(19.53f)
+            curveTo(21.07f, 21f, 22.03f, 19.33f, 21.26f, 18f)
+            lineTo(13.73f, 4.99f)
+            curveTo(12.96f, 3.66f, 11.04f, 3.66f, 10.27f, 4.99f)
+            lineTo(2.74f, 18f)
+            curveTo(1.97f, 19.33f, 2.93f, 21f, 4.47f, 21f)
+            close()
+            moveTo(12f, 14f)
+            curveTo(11.45f, 14f, 11f, 13.55f, 11f, 13f)
+            verticalLineTo(11f)
+            curveTo(11f, 10.45f, 11.45f, 10f, 12f, 10f)
+            curveTo(12.55f, 10f, 13f, 10.45f, 13f, 11f)
+            verticalLineTo(13f)
+            curveTo(13f, 13.55f, 12.55f, 14f, 12f, 14f)
+            close()
+            moveTo(13f, 18f)
+            horizontalLineTo(11f)
+            verticalLineTo(16f)
+            horizontalLineTo(13f)
+            verticalLineTo(18f)
+            close()
+        }
+    }
+
     data class CategoryIconOption(
         val key: String,
         val label: String,

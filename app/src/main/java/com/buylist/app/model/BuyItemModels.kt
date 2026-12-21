@@ -1,5 +1,7 @@
 package com.buylist.app.model
 
+import androidx.compose.runtime.Immutable
+
 enum class ItemKind {
     RECURRING,
     NEED,
@@ -18,6 +20,7 @@ enum class RecurrenceMode {
     ON_DEPLETION,
 }
 
+@Immutable
 data class Category(
     val id: Long,
     val name: String,
@@ -26,6 +29,7 @@ data class Category(
     val sortOrder: Int = 0,
 )
 
+@Immutable
 data class BuyItem(
     val id: Long = 0,
     val title: String,
@@ -45,10 +49,13 @@ data class BuyItem(
     val lastBoughtAt: Long? = null,
     val nextDueAt: Long? = null,
     val notes: String? = null,
+    val isOutOfStock: Boolean = false,
+    val lastCheckedAt: Long? = null,
     val createdAt: Long,
     val updatedAt: Long,
 )
 
+@Immutable
 data class BuyItemDraft(
     val id: Long? = null,
     val title: String,
@@ -66,6 +73,7 @@ data class BuyItemDraft(
     val notes: String? = null,
 )
 
+@Immutable
 data class LinkPreviewResult(
     val normalizedUrl: String,
     val storeName: String,
@@ -75,8 +83,10 @@ data class LinkPreviewResult(
     val currency: String = "BRL",
     val extractionSource: String = "url_only",
     val isPartial: Boolean = true,
+    val isOutOfStock: Boolean = false,
 )
 
+@Immutable
 data class PriceSnapshot(
     val id: Long = 0,
     val itemId: Long,
@@ -85,6 +95,7 @@ data class PriceSnapshot(
     val recordedAt: Long,
 )
 
+@Immutable
 data class BatchPriceRefreshProgress(
     val isRunning: Boolean = false,
     val completed: Int = 0,
@@ -92,6 +103,8 @@ data class BatchPriceRefreshProgress(
     val updatedCount: Int = 0,
     val priceDropsCount: Int = 0,
     val targetHitsCount: Int = 0,
+    val outOfStockCount: Int = 0,
+    val imagesRecoveredCount: Int = 0,
     val failedCount: Int = 0,
 ) {
     val fraction: Float

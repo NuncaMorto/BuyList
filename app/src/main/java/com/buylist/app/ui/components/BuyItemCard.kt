@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -43,15 +44,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.buylist.app.data.preferences.StoreDisplayMode
 import com.buylist.app.model.BuyItem
 import com.buylist.app.model.Category
 import com.buylist.app.model.ItemKind
 import com.buylist.app.model.PriceSnapshot
 import com.buylist.app.ui.theme.BuyListIcons
-import com.buylist.app.ui.theme.ItemKindShapeBadge
+import com.buylist.app.ui.theme.LocalBuyListDarkTheme
 import com.buylist.app.ui.theme.LocalItemKindColors
 import com.buylist.app.ui.theme.parseCategoryColor
 import com.buylist.app.ui.theme.segmentedListCardContainerColor
+import com.buylist.app.ui.theme.storeBrandColor
 import com.buylist.app.ui.util.formatPrice
 import com.buylist.app.ui.util.formatRecurrenceBadge
 import com.buylist.app.ui.util.labelPtBr
@@ -119,16 +122,24 @@ fun BuyItemCard(
     onEdit: () -> Unit,
     onMarkBought: () -> Unit,
     modifier: Modifier = Modifier,
+    onDirectEdit: () -> Unit = onEdit,
+    storeDisplayMode: StoreDisplayMode = StoreDisplayMode.BADGE,
     budgetFit: Boolean? = null,
     showDragHandle: Boolean = true,
     priceSnapshots: List<PriceSnapshot> = emptyList(),
 ) {
     val context = LocalContext.current
+    val isDark = LocalBuyListDarkTheme.current
     val kindColors = LocalItemKindColors.current.forKind(item.kind)
-    val recurrenceBadge = if (item.kind == ItemKind.RECURRING) {
-        formatRecurrenceBadge(item.recurrenceMode, item.recurrenceIntervalDays)
-    } else {
-        null
+    val recurrenceBadge = remember(item.kind, item.recurrenceMode, item.recurrenceIntervalDays) {
+        if (item.kind == ItemKind.RECURRING) {
+            formatRecurrenceBadge(item.recurrenceMode, item.recurrenceIntervalDays)
+        } else {
+            null
+        }
+    }
+    val storeColor = remember(item.storeName, isDark) {
+        storeBrandColor(item.storeName, isDark)
     }
 
     val cardShape = animateSegmentedCardShape(position = position, isDragging = isDragging)
@@ -144,10 +155,10 @@ fun BuyItemCard(
         label = "cardTonalElevation",
     )
     val containerColor by animateColorAsState(
-        targetValue = if (isDragging) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        } else {
-            baseContainer
+        targetValue = when {
+            isDragging -> MaterialTheme.colorScheme.surfaceContainerHigh
+            item.isOutOfStock -> MaterialTheme.colorScheme.errorContainer.copy(alpha = if (isDark) 0.22f else 0.28f)
+            else -> baseContainer
         },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "cardContainer",
@@ -157,9 +168,14 @@ fun BuyItemCard(
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "cardBudgetAlpha",
     )
+    val useStoreBorder = storeDisplayMode == StoreDisplayMode.BORDER_HIGHLIGHT && storeColor != null
+    val hasBorder = isDragging || item.isOutOfStock || useStoreBorder || budgetFit == true
+    val borderWidth = if (useStoreBorder || item.isOutOfStock) 2.dp else 1.5.dp
     val borderColor by animateColorAsState(
         targetValue = when {
-            isDragging -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+            isDragging -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+            item.isOutOfStock -> MaterialTheme.colorScheme.error.copy(alpha = 0.78f)
+            useStoreBorder -> storeColor!!.copy(alpha = if (isDark) 0.85f else 0.78f)
             budgetFit == true -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
             else -> Color.Transparent
         },
@@ -176,7 +192,7 @@ fun BuyItemCard(
         color = containerColor,
         shadowElevation = elevation,
         tonalElevation = tonalElevation,
-        border = if (isDragging || budgetFit == true) BorderStroke(1.5.dp, borderColor) else null,
+        border = if (hasBorder) BorderStroke(borderWidth, borderColor) else null,
     ) {
         Column(
             modifier = Modifier
@@ -196,6 +212,7 @@ fun BuyItemCard(
                         contentDescription = item.title,
                         size = 68.dp,
                         cornerRadius = 16.dp,
+                        modifier = Modifier.alpha(if (item.isOutOfStock) 0.58f else 1f),
                     )
                     Surface(
                         shape = CircleShape,
@@ -219,59 +236,75 @@ fun BuyItemCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    // Top metadata row: Organic MaterialShapes badge + Kind pill + Category + Store
+                    // Clean, streamlined metadata row: Kind pill (text only) + OutOfStock + compact Category + Qty + optional Store badge
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        Surface(
+                            shape = CircleShape,
+                            color = kindColors.container,
                         ) {
-                            ItemKindShapeBadge(
-                                kind = item.kind,
-                                size = 24.dp,
-                                iconSize = 13.dp,
+                            Text(
+                                text = if (recurrenceBadge != null) {
+                                    "${item.kind.labelPtBr()} • $recurrenceBadge"
+                                } else {
+                                    item.kind.labelPtBr()
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = kindColors.onContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             )
+                        }
+
+                        if (item.isOutOfStock) {
                             Surface(
                                 shape = CircleShape,
-                                color = kindColors.container,
+                                color = MaterialTheme.colorScheme.errorContainer,
                             ) {
-                                Text(
-                                    text = if (recurrenceBadge != null) {
-                                        "${item.kind.labelPtBr()} • $recurrenceBadge"
-                                    } else {
-                                        item.kind.labelPtBr()
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = kindColors.onContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = BuyListIcons.OutOfStock,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = "Esgotado",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
 
                         if (category != null) {
-                            val accentColor = parseCategoryColor(
-                                colorHex = category.colorHex,
-                                fallback = MaterialTheme.colorScheme.secondary,
-                            )
+                            val accentColor = remember(category.colorHex) {
+                                parseCategoryColor(colorHex = category.colorHex)
+                            }
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = BuyListIcons.categoryIconFor(category.iconName),
-                                        contentDescription = null,
-                                        tint = accentColor,
-                                        modifier = Modifier.size(12.dp),
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(accentColor),
                                     )
                                     Text(
                                         text = category.name,
@@ -295,7 +328,7 @@ fun BuyItemCard(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                                     maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                 )
                             }
                         }
@@ -311,24 +344,37 @@ fun BuyItemCard(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                 )
                             }
                         }
 
-                        if (item.storeName.isNotBlank()) {
+                        if (storeDisplayMode == StoreDisplayMode.BADGE && item.storeName.isNotBlank()) {
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                             ) {
-                                Text(
-                                    text = item.storeName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (storeColor != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(storeColor),
+                                        )
+                                    }
+                                    Text(
+                                        text = item.storeName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -353,7 +399,7 @@ fun BuyItemCard(
                 }
             }
 
-            // Bottom action row: bold tabular Price on left + OpenExternal + Comprar CTA + tactile Drag handle
+            // Bottom action row: Price on left + Open link + Direct Edit + Comprar + Drag handle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -361,7 +407,7 @@ fun BuyItemCard(
             ) {
                 val safeQuantity = item.quantity.coerceAtLeast(1)
                 val lineTotalCents = item.priceCents?.let { it * safeQuantity }
-                val deltaPct = computePriceDeltaPercent(priceSnapshots)
+                val deltaPct = remember(priceSnapshots) { computePriceDeltaPercent(priceSnapshots) }
                 val targetHit = item.targetPriceCents != null &&
                     item.priceCents != null &&
                     item.priceCents <= item.targetPriceCents
@@ -442,40 +488,56 @@ fun BuyItemCard(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (item.url.isNotBlank()) {
                         Surface(
                             onClick = { openExternalLink(context, item.url) },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.size(38.dp),
+                            modifier = Modifier.size(34.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = BuyListIcons.OpenExternal,
                                     contentDescription = "Abrir link",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
+                        }
+                    }
+
+                    Surface(
+                        onClick = onDirectEdit,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = BuyListIcons.Edit,
+                                contentDescription = "Editar item",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
                     }
 
                     FilledTonalButton(
                         onClick = onMarkBought,
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 15.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Icon(
                             imageVector = BuyListIcons.Check,
                             contentDescription = null,
-                            modifier = Modifier.size(17.dp),
+                            modifier = Modifier.size(16.dp),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "Comprar",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                         )
                     }
@@ -483,7 +545,7 @@ fun BuyItemCard(
                     if (showDragHandle) {
                         Box(
                             modifier = dragHandleModifier
-                                .size(36.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.surfaceContainer),
                             contentAlignment = Alignment.Center,
@@ -492,7 +554,7 @@ fun BuyItemCard(
                                 imageVector = BuyListIcons.DragIndicator,
                                 contentDescription = "Arrastar para reordenar",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }

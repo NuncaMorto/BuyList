@@ -2,8 +2,10 @@ package com.buylist.app.ui
 
 import com.buylist.app.data.preferences.ColorSchemeMode
 import com.buylist.app.data.preferences.InMemoryAppPreferencesRepository
+import com.buylist.app.data.preferences.StoreDisplayMode
 import com.buylist.app.domain.BuyListRepository
 import com.buylist.app.domain.SharedLinkHolder
+import com.buylist.app.model.BatchPriceRefreshProgress
 import com.buylist.app.model.BuyItem
 import com.buylist.app.model.BuyItemDraft
 import com.buylist.app.model.Category
@@ -138,6 +140,79 @@ class MainViewModelTest {
         assertTrue(viewModel.uiState.value.hideQueueTotal)
         assertEquals(ColorSchemeMode.SYSTEM_DYNAMIC, prefs.preferences.value.colorSchemeMode)
         assertTrue(prefs.preferences.value.hideQueueTotal)
+    }
+
+    @Test
+    fun storeDisplayModeAutoCheckAndArchiveDeleteUndoFlow() = runTest {
+        val prefs = InMemoryAppPreferencesRepository()
+        val item1 = sampleItem(
+            id = 10L,
+            title = "Mousepad XXL",
+            priceCents = 7990L,
+            kind = ItemKind.WANT,
+            categoryId = null,
+            rank = 0,
+        ).copy(url = "https://shopee.com.br/mousepad-i.1.2")
+        val repo = FakeBuyListRepository(initialItems = listOf(item1))
+        repo.batchRefreshResultToReturn = BatchPriceRefreshProgress(
+            isRunning = false,
+            completed = 1,
+            total = 1,
+            updatedCount = 1,
+            outOfStockCount = 1,
+        )
+
+        val viewModel = MainViewModel(repo, SharedLinkHolder(), preferencesRepository = prefs)
+        val effects = mutableListOf<UiEffect>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect {} }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.effects.collect { effects.add(it) } }
+        advanceUntilIdle()
+
+        // New themes & preferences
+        viewModel.setColorSchemeMode(ColorSchemeMode.STATIC_OCEAN)
+        viewModel.setStoreDisplayMode(StoreDisplayMode.BORDER_HIGHLIGHT)
+        viewModel.setAutoCheckIntervalMinutes(30)
+        advanceUntilIdle()
+
+        assertEquals(ColorSchemeMode.STATIC_OCEAN, viewModel.uiState.value.colorSchemeMode)
+        assertEquals(StoreDisplayMode.BORDER_HIGHLIGHT, viewModel.uiState.value.storeDisplayMode)
+        assertEquals(30, viewModel.uiState.value.autoCheckIntervalMinutes)
+
+        // Auto-check triggers once and respects cooldown on immediate retry
+        viewModel.triggerAutoCheckIfStale(force = false, nowEpochMs = 1_000_000L)
+        advanceUntilIdle()
+        assertEquals(1, repo.batchRefreshCalls)
+        assertTrue(
+            effects.filterIsInstance<UiEffect.ShowSnackbar>().any { it.message.contains("esgotou") },
+        )
+
+        viewModel.triggerAutoCheckIfStale(force = false, nowEpochMs = 1_060_000L)
+        advanceUntilIdle()
+        assertEquals(1, repo.batchRefreshCalls)
+
+        viewModel.triggerAutoCheckIfStale(force = true, nowEpochMs = 1_060_000L)
+        advanceUntilIdle()
+        assertEquals(2, repo.batchRefreshCalls)
+
+        // Archive & undo restore
+        viewModel.archiveItem(item1)
+        advanceUntilIdle()
+        assertEquals(0, viewModel.uiState.value.visibleQueueItems.size)
+        assertEquals(1, viewModel.uiState.value.archivedItems.size)
+
+        viewModel.restoreBoughtItemById(item1.id)
+        advanceUntilIdle()
+        assertEquals(1, viewModel.uiState.value.visibleQueueItems.size)
+        assertEquals(0, viewModel.uiState.value.archivedItems.size)
+
+        // Delete & undo restore
+        viewModel.deleteItemFromQueue(item1)
+        advanceUntilIdle()
+        assertEquals(0, viewModel.uiState.value.visibleQueueItems.size)
+
+        viewModel.restoreDeletedItem(item1)
+        advanceUntilIdle()
+        assertEquals(1, viewModel.uiState.value.visibleQueueItems.size)
     }
 
     @Test
@@ -605,6 +680,11 @@ private class FakeBuyListRepository(
             .sortedByDescending { it.lastBoughtAt ?: 0L }
     }
 
+    override fun observeArchivedItems(): Flow<List<BuyItem>> = itemsFlow.map { items ->
+        items.filter { it.status == ItemStatus.ARCHIVED }
+            .sortedByDescending { it.updatedAt }
+    }
+
     override fun observeCategories(): Flow<List<Category>> = categoriesFlow
 
     override suspend fun ensureDefaultsAndRefreshDueItems(nowEpochMs: Long): Int = refreshedDueCountToReturn
@@ -686,6 +766,33 @@ private class FakeBuyListRepository(
 
     override suspend fun deleteItem(itemId: Long) {
         itemsFlow.value = itemsFlow.value.filterNot { it.id == itemId }
+    }
+
+    override suspend fun archiveItem(itemId: Long, nowEpochMs: Long) {
+        itemsFlow.value = itemsFlow.value.map { item ->
+            if (item.id == itemId) {
+                item.copy(status = ItemStatus.ARCHIVED, updatedAt = nowEpochMs)
+            } else {
+                item
+            }
+        }
+    }
+
+    override suspend fun restoreDeletedItem(item: BuyItem) {
+        itemsFlow.value = itemsFlow.value + item
+    }
+
+    var batchRefreshCalls: Int = 0
+    var batchRefreshResultToReturn: BatchPriceRefreshProgress = BatchPriceRefreshProgress()
+
+    override suspend fun refreshPricesBatch(
+        items: List<BuyItem>,
+        onProgress: (BatchPriceRefreshProgress) -> Unit,
+        nowEpochMs: Long,
+    ): BatchPriceRefreshProgress {
+        batchRefreshCalls += 1
+        onProgress(batchRefreshResultToReturn)
+        return batchRefreshResultToReturn
     }
 
     override suspend fun updatePriorityOrder(orderedItemIds: List<Long>) {

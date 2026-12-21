@@ -279,11 +279,18 @@ fn resolve_image_url(base_url: &Url, raw_img: &str, store_key: &str) -> Option<S
     if trimmed.is_empty() || trimmed.starts_with("data:") {
         return None;
     }
-    let resolved = if trimmed.starts_with("//") {
-        Url::parse(&format!("{}:{}", base_url.scheme(), trimmed)).ok()?
+    let mut resolved = if trimmed.starts_with("//") {
+        Url::parse(&format!("https:{trimmed}")).ok()?
     } else {
         base_url.join(trimmed).ok()?
     };
+    let is_loopback = resolved
+        .host_str()
+        .map(|h| h.to_ascii_lowercase())
+        .is_some_and(|h| h == "127.0.0.1" || h == "localhost" || h == "[::1]" || h == "::1");
+    if resolved.scheme() == "http" && !is_loopback {
+        let _ = resolved.set_scheme("https");
+    }
     let resolved_str = match resolved.scheme() {
         "http" | "https" => resolved.to_string(),
         _ => return None,
@@ -373,6 +380,73 @@ fn extract_jsonld_offer_price(val: &Value) -> (Option<i64>, Option<String>) {
     }
 }
 
+fn parse_availability_out_of_stock(raw: &str) -> Option<bool> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    if lower.contains("outofstock")
+        || lower.contains("out_of_stock")
+        || lower.contains("out of stock")
+        || lower.contains("soldout")
+        || lower.contains("sold_out")
+        || lower.contains("sold out")
+        || lower.contains("discontinued")
+        || lower == "oos"
+        || lower.contains("unavailable")
+        || lower.contains("esgotado")
+        || lower.contains("indisponível")
+        || lower.contains("indisponivel")
+    {
+        return Some(true);
+    }
+    if lower.contains("instock")
+        || lower.contains("in_stock")
+        || lower.contains("in stock")
+        || lower.contains("preorder")
+        || lower.contains("limitedavailability")
+        || lower.contains("onlineonly")
+        || lower == "available"
+    {
+        return Some(false);
+    }
+    None
+}
+
+fn extract_jsonld_availability(val: &Value) -> Option<bool> {
+    match val {
+        Value::Object(map) => {
+            if let Some(avail) = map.get("availability").and_then(|v| v.as_str()) {
+                if let Some(oos) = parse_availability_out_of_stock(avail) {
+                    return Some(oos);
+                }
+            }
+            if let Some(nested) = map.get("offers") {
+                if let Some(oos) = extract_jsonld_availability(nested) {
+                    return Some(oos);
+                }
+            }
+            None
+        }
+        Value::Array(arr) => {
+            let mut saw_oos = false;
+            for item in arr {
+                match extract_jsonld_availability(item) {
+                    Some(false) => return Some(false),
+                    Some(true) => saw_oos = true,
+                    None => {}
+                }
+            }
+            if saw_oos {
+                Some(true)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 fn collect_jsonld_products(val: &Value, out: &mut ExtractedFields) {
     match val {
         Value::Object(map) => {
@@ -391,6 +465,11 @@ fn collect_jsonld_products(val: &Value, out: &mut ExtractedFields) {
                     .map(extract_jsonld_offer_price)
                     .unwrap_or((None, None));
 
+                let is_out_of_stock = map
+                    .get("offers")
+                    .and_then(extract_jsonld_availability)
+                    .or_else(|| map.get("hasVariant").and_then(extract_jsonld_availability));
+
                 if price_cents.is_none() {
                     if let Some(variants) = map.get("hasVariant") {
                         let (vp, vc) = extract_jsonld_offer_price(variants);
@@ -408,6 +487,7 @@ fn collect_jsonld_products(val: &Value, out: &mut ExtractedFields) {
                     image_url,
                     price_cents,
                     currency,
+                    is_out_of_stock,
                 });
             }
 
@@ -471,14 +551,17 @@ fn extract_layer_open_graph(document: &Html) -> ExtractedFields {
 
     let mut og_title: Option<String> = None;
     let mut twitter_title: Option<String> = None;
+    let mut buylist_image: Option<String> = None;
     let mut og_image_secure: Option<String> = None;
     let mut og_image: Option<String> = None;
     let mut twitter_image: Option<String> = None;
+    let mut itemprop_image: Option<String> = None;
     let mut og_description: Option<String> = None;
     let mut twitter_description: Option<String> = None;
     let mut meta_description: Option<String> = None;
     let mut price_cents: Option<i64> = None;
     let mut currency: Option<String> = None;
+    let mut is_out_of_stock: Option<bool> = None;
 
     for meta in document.select(&selector) {
         let Some(content) = meta.value().attr("content") else {
@@ -501,14 +584,20 @@ fn extract_layer_open_graph(document: &Html) -> ExtractedFields {
         };
 
         match key.as_str() {
+            "buylist:image" if buylist_image.is_none() => buylist_image = Some(content.to_string()),
             "og:title" if og_title.is_none() => og_title = Some(content.to_string()),
             "twitter:title" if twitter_title.is_none() => twitter_title = Some(content.to_string()),
             "og:image:secure_url" if og_image_secure.is_none() => {
                 og_image_secure = Some(content.to_string())
             }
-            "og:image" if og_image.is_none() => og_image = Some(content.to_string()),
+            "og:image" | "og:image:url" if og_image.is_none() => {
+                og_image = Some(content.to_string())
+            }
             "twitter:image" | "twitter:image:src" if twitter_image.is_none() => {
                 twitter_image = Some(content.to_string())
+            }
+            "image" if itemprop_image.is_none() => {
+                itemprop_image = Some(content.to_string())
             }
             "og:description" if og_description.is_none() => {
                 og_description = Some(content.to_string())
@@ -528,7 +617,41 @@ fn extract_layer_open_graph(document: &Html) -> ExtractedFields {
             "product:price:currency" | "og:price:currency" if currency.is_none() => {
                 currency = Some(content.to_ascii_uppercase());
             }
+            "product:availability" | "og:availability" | "availability"
+                if is_out_of_stock.is_none() =>
+            {
+                is_out_of_stock = parse_availability_out_of_stock(content);
+            }
             _ => {}
+        }
+    }
+
+    let mut link_image: Option<String> = None;
+    if buylist_image.is_none()
+        && og_image_secure.is_none()
+        && og_image.is_none()
+        && twitter_image.is_none()
+        && itemprop_image.is_none()
+    {
+        if let Ok(link_sel) = Selector::parse("link") {
+            for link in document.select(&link_sel) {
+                let rel = link
+                    .value()
+                    .attr("rel")
+                    .map(|r| r.trim().to_ascii_lowercase())
+                    .unwrap_or_default();
+                let as_attr = link
+                    .value()
+                    .attr("as")
+                    .map(|a| a.trim().to_ascii_lowercase())
+                    .unwrap_or_default();
+                if rel == "image_src" || (rel == "preload" && as_attr == "image") {
+                    if let Some(href) = link.value().attr("href").map(str::trim).filter(|s| !s.is_empty()) {
+                        link_image = Some(href.to_string());
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -553,9 +676,15 @@ fn extract_layer_open_graph(document: &Html) -> ExtractedFields {
 
     ExtractedFields {
         title: og_title.or(twitter_title),
-        image_url: og_image_secure.or(og_image).or(twitter_image),
+        image_url: buylist_image
+            .or(og_image_secure)
+            .or(og_image)
+            .or(twitter_image)
+            .or(itemprop_image)
+            .or(link_image),
         price_cents,
         currency,
+        is_out_of_stock,
     }
 }
 
@@ -564,6 +693,7 @@ fn extract_layer_heuristic(document: &Html) -> ExtractedFields {
 
     let mut price_cents: Option<i64> = None;
     let mut currency: Option<String> = None;
+    let mut is_out_of_stock: Option<bool> = None;
 
     if let Ok(body_sel) = Selector::parse("body") {
         if let Some(body) = document.select(&body_sel).next() {
@@ -576,6 +706,23 @@ fn extract_layer_heuristic(document: &Html) -> ExtractedFields {
                     currency = detect_currency_from_text(symbol).map(str::to_string);
                 }
             }
+            let sample = visible_text.chars().take(6000).collect::<String>().to_ascii_lowercase();
+            if sample.contains("produto esgotado")
+                || sample.contains("produto indisponível")
+                || sample.contains("produto indisponivel")
+                || sample.contains("temporariamente fora de estoque")
+                || sample.contains("avise-me quando chegar")
+                || sample.contains("este produto não está mais disponível")
+                || sample.contains("este produto nao esta mais disponivel")
+                || sample.contains("anúncio pausado")
+                || sample.contains("anuncio pausado")
+                || sample.contains("publicação pausada")
+                || sample.contains("publicacao pausada")
+                || sample.contains("currently unavailable")
+                || sample.contains("sorry, this item is no longer available")
+            {
+                is_out_of_stock = Some(true);
+            }
         }
     }
 
@@ -584,6 +731,7 @@ fn extract_layer_heuristic(document: &Html) -> ExtractedFields {
         image_url: None,
         price_cents,
         currency,
+        is_out_of_stock,
     }
 }
 
@@ -668,6 +816,7 @@ pub fn parse_product_html(raw_url: &str, html: &str) -> Result<ProductPreview, C
             currency: "BRL".to_string(),
             extraction_source: "url_only".to_string(),
             is_partial: true,
+            is_out_of_stock: false,
         });
     }
 
@@ -710,6 +859,7 @@ pub fn parse_product_html(raw_url: &str, html: &str) -> Result<ProductPreview, C
     let extraction_source = primary_source.or(any_source).unwrap_or("url_only").to_string();
     let is_partial = merged.title.is_none() || merged.price_cents.is_none();
     let currency = merged.currency.unwrap_or_else(|| "BRL".to_string());
+    let is_out_of_stock = merged.is_out_of_stock.unwrap_or(false);
 
     Ok(ProductPreview {
         normalized_url,
@@ -721,5 +871,6 @@ pub fn parse_product_html(raw_url: &str, html: &str) -> Result<ProductPreview, C
         currency,
         extraction_source,
         is_partial,
+        is_out_of_stock,
     })
 }

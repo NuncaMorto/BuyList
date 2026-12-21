@@ -17,6 +17,7 @@ interface BuyListRepository {
     fun observePriorityQueue(): Flow<List<BuyItem>>
     fun observeBoughtRecurringItems(): Flow<List<BuyItem>>
     fun observeBoughtHistory(): Flow<List<BuyItem>>
+    fun observeArchivedItems(): Flow<List<BuyItem>> = flowOf(emptyList())
     fun observeCategories(): Flow<List<Category>>
     fun observePriceSnapshots(): Flow<Map<Long, List<PriceSnapshot>>> = flowOf(emptyMap())
 
@@ -25,6 +26,8 @@ interface BuyListRepository {
     suspend fun deleteCategory(categoryId: Long)
     suspend fun saveItem(draft: BuyItemDraft, nowEpochMs: Long = System.currentTimeMillis()): Long
     suspend fun deleteItem(itemId: Long)
+    suspend fun archiveItem(itemId: Long, nowEpochMs: Long = System.currentTimeMillis()) {}
+    suspend fun restoreDeletedItem(item: BuyItem) {}
     suspend fun updatePriorityOrder(orderedItemIds: List<Long>)
     suspend fun markAsBought(itemId: Long, nowEpochMs: Long = System.currentTimeMillis())
     suspend fun markRecurringDepleted(

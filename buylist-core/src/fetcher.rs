@@ -13,13 +13,23 @@ use crate::url_cleaner::normalize_product_url;
 use crate::{CoreError, ProductPreview};
 
 const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
-const LINK_PREVIEW_USER_AGENT: &str = "WhatsApp/2.24.20.78 A";
+const WHATSAPP_PREVIEW_USER_AGENT: &str = "WhatsApp/2.24.20.78 A";
+const META_CRAWLER_USER_AGENT: &str = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FetchProfile {
+    Browser,
+    WhatsApp,
+    MetaCrawler,
+}
 
 static RUSTLS_INIT: Once = Once::new();
 static STANDARD_CLIENT: OnceLock<Client> = OnceLock::new();
 static LOOPBACK_CLIENT: OnceLock<Client> = OnceLock::new();
-static PREVIEW_CLIENT: OnceLock<Client> = OnceLock::new();
-static LOOPBACK_PREVIEW_CLIENT: OnceLock<Client> = OnceLock::new();
+static WHATSAPP_CLIENT: OnceLock<Client> = OnceLock::new();
+static LOOPBACK_WHATSAPP_CLIENT: OnceLock<Client> = OnceLock::new();
+static META_CLIENT: OnceLock<Client> = OnceLock::new();
+static LOOPBACK_META_CLIENT: OnceLock<Client> = OnceLock::new();
 
 #[allow(deprecated)]
 fn ensure_rustls_provider() {
@@ -35,21 +45,41 @@ fn is_loopback_url(url_str: &str) -> bool {
         .is_some_and(|h| h == "127.0.0.1" || h == "localhost" || h == "[::1]" || h == "::1")
 }
 
-fn build_http_client(user_agent: &'static str, bypass_proxy: bool) -> Result<Client, CoreError> {
+fn is_blocked_or_login_url(url_str: &str) -> bool {
+    let lower = url_str.to_ascii_lowercase();
+    lower.contains("/buyer/login")
+        || lower.contains("/verify/")
+        || lower.contains("sec.aliexpress")
+        || lower.contains("/punish")
+        || lower.contains("captcha")
+        || lower.contains("/ap/signin")
+}
+
+fn build_http_client(profile: FetchProfile, bypass_proxy: bool) -> Result<Client, CoreError> {
     ensure_rustls_provider();
+
+    let (user_agent, accept, accept_lang) = match profile {
+        FetchProfile::Browser => (
+            BROWSER_USER_AGENT,
+            "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+            "pt-BR,pt;q=0.9,en-US;q=0.8",
+        ),
+        FetchProfile::WhatsApp => (
+            WHATSAPP_PREVIEW_USER_AGENT,
+            "text/html,application/xhtml+xml,*/*;q=0.8",
+            "pt-BR,pt;q=0.9",
+        ),
+        FetchProfile::MetaCrawler => (
+            META_CRAWLER_USER_AGENT,
+            "text/html,application/xhtml+xml,*/*;q=0.8",
+            "pt-BR,pt;q=0.9",
+        ),
+    };
 
     let mut headers = HeaderMap::new();
     headers.insert(USER_AGENT, HeaderValue::from_static(user_agent));
-    headers.insert(
-        ACCEPT,
-        HeaderValue::from_static(
-            "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        ),
-    );
-    headers.insert(
-        ACCEPT_LANGUAGE,
-        HeaderValue::from_static("pt-BR,pt;q=0.9,en-US;q=0.8"),
-    );
+    headers.insert(ACCEPT, HeaderValue::from_static(accept));
+    headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static(accept_lang));
 
     let mut builder = Client::builder()
         .timeout(Duration::from_secs(12))
@@ -65,17 +95,19 @@ fn build_http_client(user_agent: &'static str, bypass_proxy: bool) -> Result<Cli
     })
 }
 
-fn http_client(preview_mode: bool, bypass_proxy: bool) -> Result<&'static Client, CoreError> {
-    let (cell, ua) = match (preview_mode, bypass_proxy) {
-        (false, false) => (&STANDARD_CLIENT, BROWSER_USER_AGENT),
-        (false, true) => (&LOOPBACK_CLIENT, BROWSER_USER_AGENT),
-        (true, false) => (&PREVIEW_CLIENT, LINK_PREVIEW_USER_AGENT),
-        (true, true) => (&LOOPBACK_PREVIEW_CLIENT, LINK_PREVIEW_USER_AGENT),
+fn http_client(profile: FetchProfile, bypass_proxy: bool) -> Result<&'static Client, CoreError> {
+    let cell = match (profile, bypass_proxy) {
+        (FetchProfile::Browser, false) => &STANDARD_CLIENT,
+        (FetchProfile::Browser, true) => &LOOPBACK_CLIENT,
+        (FetchProfile::WhatsApp, false) => &WHATSAPP_CLIENT,
+        (FetchProfile::WhatsApp, true) => &LOOPBACK_WHATSAPP_CLIENT,
+        (FetchProfile::MetaCrawler, false) => &META_CLIENT,
+        (FetchProfile::MetaCrawler, true) => &LOOPBACK_META_CLIENT,
     };
     if let Some(client) = cell.get() {
         return Ok(client);
     }
-    let built = build_http_client(ua, bypass_proxy)?;
+    let built = build_http_client(profile, bypass_proxy)?;
     let _ = cell.set(built);
     Ok(cell.get().expect("OnceLock initialized"))
 }
@@ -102,7 +134,7 @@ fn extract_meta_refresh_url(base_url: &str, html: &str) -> Option<String> {
     }
 }
 
-fn url_only_preview(normalized_url: String) -> ProductPreview {
+fn url_only_preview(normalized_url: String, is_out_of_stock: bool) -> ProductPreview {
     let store = detect_store(&normalized_url);
     let title = Url::parse(&normalized_url)
         .ok()
@@ -117,6 +149,7 @@ fn url_only_preview(normalized_url: String) -> ProductPreview {
         currency: "BRL".to_string(),
         extraction_source: "url_only".to_string(),
         is_partial: true,
+        is_out_of_stock,
     }
 }
 
@@ -125,10 +158,12 @@ fn needs_enrichment(preview: &ProductPreview) -> bool {
 }
 
 fn merge_previews(primary: ProductPreview, secondary: ProductPreview) -> ProductPreview {
-    let primary_is_short = is_shortener_url(&primary.normalized_url);
-    let secondary_is_short = is_shortener_url(&secondary.normalized_url);
+    let primary_is_bad =
+        is_shortener_url(&primary.normalized_url) || is_blocked_or_login_url(&primary.normalized_url);
+    let secondary_is_bad = is_shortener_url(&secondary.normalized_url)
+        || is_blocked_or_login_url(&secondary.normalized_url);
 
-    let (normalized_url, store_name, store_key) = if primary_is_short && !secondary_is_short {
+    let (normalized_url, store_name, store_key) = if primary_is_bad && !secondary_is_bad {
         (
             secondary.normalized_url,
             secondary.store_name,
@@ -154,6 +189,7 @@ fn merge_previews(primary: ProductPreview, secondary: ProductPreview) -> Product
         secondary.extraction_source
     };
     let is_partial = title.is_none() || price_cents.is_none();
+    let is_out_of_stock = primary.is_out_of_stock || secondary.is_out_of_stock;
 
     ProductPreview {
         normalized_url,
@@ -165,6 +201,7 @@ fn merge_previews(primary: ProductPreview, secondary: ProductPreview) -> Product
         currency,
         extraction_source,
         is_partial,
+        is_out_of_stock,
     }
 }
 
@@ -184,8 +221,12 @@ fn is_shortener_url(url_str: &str) -> bool {
         })
 }
 
-fn fetch_once(url: &str, preview_mode: bool, bypass_proxy: bool) -> Result<ProductPreview, CoreError> {
-    let client = http_client(preview_mode, bypass_proxy)?;
+fn fetch_once(
+    url: &str,
+    profile: FetchProfile,
+    bypass_proxy: bool,
+) -> Result<ProductPreview, CoreError> {
+    let client = http_client(profile, bypass_proxy)?;
     let mut current_url = url.to_string();
 
     for hop in 0..=2 {
@@ -196,12 +237,19 @@ fn fetch_once(url: &str, preview_mode: bool, bypass_proxy: bool) -> Result<Produ
                 reason: e.to_string(),
             })?;
 
-        let final_url = normalize_product_url(response.url().as_str())
-            .unwrap_or_else(|_| current_url.clone());
+        let raw_final_url = response.url().as_str().to_string();
+        let final_url = if is_blocked_or_login_url(&raw_final_url) {
+            current_url.clone()
+        } else {
+            normalize_product_url(&raw_final_url).unwrap_or_else(|_| current_url.clone())
+        };
 
         let status = response.status();
         if !status.is_success() {
-            return Ok(url_only_preview(final_url));
+            let store = detect_store(&final_url);
+            let gone_or_missing =
+                (status.as_u16() == 404 || status.as_u16() == 410) && store.key != "generic";
+            return Ok(url_only_preview(final_url, gone_or_missing));
         }
 
         let html = response.text().map_err(|e| CoreError::Network {
@@ -210,7 +258,7 @@ fn fetch_once(url: &str, preview_mode: bool, bypass_proxy: bool) -> Result<Produ
 
         if hop < 2 {
             if let Some(refresh_target) = extract_meta_refresh_url(&final_url, &html) {
-                if refresh_target != final_url {
+                if refresh_target != final_url && !is_blocked_or_login_url(&refresh_target) {
                     current_url = refresh_target;
                     continue;
                 }
@@ -220,29 +268,51 @@ fn fetch_once(url: &str, preview_mode: bool, bypass_proxy: bool) -> Result<Produ
         return parse_product_html(&final_url, &html);
     }
 
-    Ok(url_only_preview(current_url))
+    Ok(url_only_preview(current_url, false))
 }
 
 pub fn fetch_product_preview(raw_url_or_text: &str) -> Result<ProductPreview, CoreError> {
     let normalized_input_url = normalize_product_url(raw_url_or_text)?;
     let bypass_proxy = is_loopback_url(&normalized_input_url);
+    let store = detect_store(&normalized_input_url);
 
-    let primary = fetch_once(&normalized_input_url, false, bypass_proxy)?;
-    if !needs_enrichment(&primary) {
-        return Ok(primary);
-    }
-
-    // Secondary attempt with a link-preview User-Agent: SPAs like Shopee and AliExpress
-    // often serve lightweight SSR Open Graph metadata (product title, photo, price in description)
-    // to social preview crawlers while returning a generic SPA shell to standard mobile browsers.
-    let secondary_url = if !is_shortener_url(&primary.normalized_url) {
-        primary.normalized_url.as_str()
-    } else {
-        normalized_input_url.as_str()
+    // Shopee and AliExpress often serve SSR Open Graph metadata (including real product og:image)
+    // directly to WhatsApp/Meta link-preview crawlers, whereas Chrome Mobile UA frequently hits
+    // an empty SPA shell or a login redirect.
+    let profiles: [FetchProfile; 3] = match store.key.as_str() {
+        "shopee" | "aliexpress" => [
+            FetchProfile::WhatsApp,
+            FetchProfile::MetaCrawler,
+            FetchProfile::Browser,
+        ],
+        _ => [
+            FetchProfile::Browser,
+            FetchProfile::WhatsApp,
+            FetchProfile::MetaCrawler,
+        ],
     };
 
-    match fetch_once(secondary_url, true, bypass_proxy) {
-        Ok(secondary) => Ok(merge_previews(primary, secondary)),
-        Err(_) => Ok(primary),
+    let mut current = fetch_once(&normalized_input_url, profiles[0], bypass_proxy)?;
+    if !needs_enrichment(&current) {
+        return Ok(current);
     }
+
+    for &profile in &profiles[1..] {
+        let target_url = if !is_shortener_url(&current.normalized_url)
+            && !is_blocked_or_login_url(&current.normalized_url)
+        {
+            current.normalized_url.as_str()
+        } else {
+            normalized_input_url.as_str()
+        };
+
+        if let Ok(next) = fetch_once(target_url, profile, bypass_proxy) {
+            current = merge_previews(current, next);
+            if !needs_enrichment(&current) {
+                break;
+            }
+        }
+    }
+
+    Ok(current)
 }

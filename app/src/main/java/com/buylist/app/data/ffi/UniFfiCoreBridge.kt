@@ -357,6 +357,7 @@ internal fun FfiProductPreview.toModel(): LinkPreviewResult =
         currency = currency,
         extractionSource = extractionSource,
         isPartial = isPartial,
+        isOutOfStock = isOutOfStock,
     )
 
 internal fun FfiRecurrenceTransition.toModel(): RecurrenceTransitionResult =
@@ -406,6 +407,7 @@ internal fun mergePreviews(
         else -> primary.extractionSource
     }
     val isPartial = title.isNullOrBlank() || priceCents == null
+    val isOutOfStock = primary.isOutOfStock || secondary.isOutOfStock
 
     return LinkPreviewResult(
         normalizedUrl = resolvedUrl,
@@ -416,6 +418,7 @@ internal fun mergePreviews(
         currency = currency,
         extractionSource = extractionSource,
         isPartial = isPartial,
+        isOutOfStock = isOutOfStock,
     )
 }
 

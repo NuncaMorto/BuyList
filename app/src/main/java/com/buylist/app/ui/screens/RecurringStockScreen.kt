@@ -66,6 +66,7 @@ fun RecurringStockScreen(
     selectedSubTab: StockSubTab,
     boughtRecurringItems: List<BuyItem>,
     boughtHistoryItems: List<BuyItem>,
+    archivedItems: List<BuyItem> = emptyList(),
     monthlyRecurringCostCents: Long = 0L,
     hideTotal: Boolean = false,
     listState: LazyListState,
@@ -89,7 +90,7 @@ fun RecurringStockScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        item(key = "stock_editorial_header") {
+        item(key = "stock_editorial_header", contentType = "header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -107,6 +108,7 @@ fun RecurringStockScreen(
                     selectedSubTab = selectedSubTab,
                     inStockCount = boughtRecurringItems.size,
                     historyCount = boughtHistoryItems.size,
+                    archivedCount = archivedItems.size,
                     onSelectSubTab = onSelectSubTab,
                 )
             }
@@ -197,8 +199,36 @@ fun RecurringStockScreen(
                     itemsIndexed(
                         items = boughtHistoryItems,
                         key = { _, item -> "history_${item.id}" },
+                        contentType = { _, _ -> "history_card" },
                     ) { index, item ->
                         BoughtHistoryCard(
+                            item = item,
+                            position = segmentedCardPosition(index = index, totalCount = count),
+                            onRestoreToQueue = { onRestoreToQueue(item) },
+                            onDelete = { onDeleteItem(item) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
+            }
+
+            StockSubTab.ARCHIVED -> {
+                if (archivedItems.isEmpty()) {
+                    item(key = "empty_archived") {
+                        EmptyStockCard(
+                            icon = BuyListIcons.Archive,
+                            title = "Nenhum item arquivado",
+                            detail = "Arraste qualquer item da fila para a direita para arquivá-lo aqui — ideal para itens esgotados ou pausados.",
+                        )
+                    }
+                } else {
+                    val count = archivedItems.size
+                    itemsIndexed(
+                        items = archivedItems,
+                        key = { _, item -> "archived_${item.id}" },
+                        contentType = { _, _ -> "archived_card" },
+                    ) { index, item ->
+                        ArchivedItemCard(
                             item = item,
                             position = segmentedCardPosition(index = index, totalCount = count),
                             onRestoreToQueue = { onRestoreToQueue(item) },
@@ -217,6 +247,7 @@ private fun StockSegmentedSwitcher(
     selectedSubTab: StockSubTab,
     inStockCount: Int,
     historyCount: Int,
+    archivedCount: Int,
     onSelectSubTab: (StockSubTab) -> Unit,
 ) {
     Surface(
@@ -233,7 +264,7 @@ private fun StockSegmentedSwitcher(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             SegmentedPillOption(
-                label = "Em Estoque ($inStockCount)",
+                label = "Estoque ($inStockCount)",
                 selected = selectedSubTab == StockSubTab.IN_STOCK,
                 onClick = { onSelectSubTab(StockSubTab.IN_STOCK) },
                 modifier = Modifier.weight(1f),
@@ -242,6 +273,12 @@ private fun StockSegmentedSwitcher(
                 label = "Histórico ($historyCount)",
                 selected = selectedSubTab == StockSubTab.HISTORY,
                 onClick = { onSelectSubTab(StockSubTab.HISTORY) },
+                modifier = Modifier.weight(1f),
+            )
+            SegmentedPillOption(
+                label = "Arquivo ($archivedCount)",
+                selected = selectedSubTab == StockSubTab.ARCHIVED,
+                onClick = { onSelectSubTab(StockSubTab.ARCHIVED) },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -593,6 +630,141 @@ private fun BoughtHistoryCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "Recomprar",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                Surface(
+                    onClick = onDelete,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = BuyListIcons.Delete,
+                            contentDescription = "Excluir",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Excluir",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchivedItemCard(
+    item: BuyItem,
+    position: SegmentedCardPosition,
+    onRestoreToQueue: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = animateSegmentedCardShape(position = position),
+        color = segmentedListCardContainerColor(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ProductThumbnail(
+                    imageUrl = item.imageUrl,
+                    contentDescription = item.title,
+                    size = 54.dp,
+                    cornerRadius = 15.dp,
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (item.isOutOfStock) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                            ) {
+                                Text(
+                                    text = "Esgotado",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        if (item.priceCents != null) {
+                            Text(
+                                text = formatPrice(item.priceCents, item.currency),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (item.storeName.isNotBlank()) {
+                            Text(
+                                text = "• ${item.storeName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onRestoreToQueue,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = BuyListIcons.Replay,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Voltar à fila",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                     )

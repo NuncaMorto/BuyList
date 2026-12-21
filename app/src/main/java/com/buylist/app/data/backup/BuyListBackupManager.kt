@@ -65,6 +65,8 @@ object BuyListBackupManager {
                     put("lastBoughtAt", item.lastBoughtAt ?: JSONObject.NULL)
                     put("nextDueAt", item.nextDueAt ?: JSONObject.NULL)
                     put("notes", item.notes ?: JSONObject.NULL)
+                    put("isOutOfStock", item.isOutOfStock)
+                    put("lastCheckedAt", item.lastCheckedAt ?: JSONObject.NULL)
                     put("createdAt", item.createdAt)
                     put("updatedAt", item.updatedAt)
                 },
@@ -143,6 +145,8 @@ object BuyListBackupManager {
                     lastBoughtAt = obj.optNullableLong("lastBoughtAt"),
                     nextDueAt = obj.optNullableLong("nextDueAt"),
                     notes = obj.optNullableString("notes"),
+                    isOutOfStock = obj.optBoolean("isOutOfStock", false),
+                    lastCheckedAt = obj.optNullableLong("lastCheckedAt"),
                     createdAt = obj.optLong("createdAt", now),
                     updatedAt = obj.optLong("updatedAt", now),
                 ),

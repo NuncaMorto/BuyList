@@ -2,6 +2,8 @@ package com.buylist.app.ui.state
 
 import androidx.compose.runtime.Immutable
 import com.buylist.app.data.preferences.ColorSchemeMode
+import com.buylist.app.data.preferences.StoreDisplayMode
+import com.buylist.app.data.preferences.UserPreferences
 import com.buylist.app.data.update.AppUpdateState
 import com.buylist.app.model.BatchPriceRefreshProgress
 import com.buylist.app.model.BudgetSimulation
@@ -22,6 +24,7 @@ enum class AppTab {
 enum class StockSubTab {
     IN_STOCK,
     HISTORY,
+    ARCHIVED,
 }
 
 @Immutable
@@ -91,6 +94,7 @@ data class MainUiState(
     val totalQueueCount: Int = 0,
     val boughtRecurringItems: List<BuyItem> = emptyList(),
     val boughtHistoryItems: List<BuyItem> = emptyList(),
+    val archivedItems: List<BuyItem> = emptyList(),
     val categories: List<Category> = emptyList(),
     val financialSummary: QueueFinancialSummary = QueueFinancialSummary(),
     val monthlyBudgetCents: Long? = null,
@@ -99,16 +103,20 @@ data class MainUiState(
     val monthlyRecurringCostCents: Long = 0L,
     val priceSnapshotsByItemId: Map<Long, List<PriceSnapshot>> = emptyMap(),
     val priceRefreshProgress: BatchPriceRefreshProgress = BatchPriceRefreshProgress(),
+    val isAutoChecking: Boolean = false,
     val batchImportState: BatchImportSheetState? = null,
     val sheetState: AddEditSheetState? = null,
     val colorSchemeMode: ColorSchemeMode = ColorSchemeMode.STATIC_EMERALD,
     val hideQueueTotal: Boolean = false,
+    val storeDisplayMode: StoreDisplayMode = StoreDisplayMode.BADGE,
+    val autoCheckIntervalMinutes: Int = UserPreferences.DEFAULT_AUTO_CHECK_MINUTES,
     val updateState: AppUpdateState = AppUpdateState.Idle,
     val currentAppVersion: String = "0.1.0",
 ) {
     val filteredSubtotalCents: Long get() = financialSummary.primaryBrlCents
     val pricedItemCount: Int get() = financialSummary.pricedItemCount
     val totalVisibleCount: Int get() = financialSummary.totalVisibleCount
+    val outOfStockQueueCount: Int get() = visibleQueueItems.count { it.isOutOfStock }
     val hasActiveFilter: Boolean
         get() = selectedKind != null || selectedCategoryId != null || searchQuery.isNotBlank()
 }
@@ -118,5 +126,6 @@ sealed interface UiEffect {
         val message: String,
         val actionLabel: String? = null,
         val undoRestoreItemId: Long? = null,
+        val undoRestoreDeletedItem: BuyItem? = null,
     ) : UiEffect
 }

@@ -490,3 +490,102 @@ fn fetcher_falls_back_to_link_preview_user_agent_when_browser_gets_generic_shell
     assert_eq!(preview.currency, "BRL");
     assert!(!preview.is_partial);
 }
+
+#[test]
+fn detects_out_of_stock_and_upgrades_http_images_and_meta_crawler_fallback() {
+    // 1. JSON-LD OutOfStock
+    let jsonld_oos = r#"
+        <html><head>
+          <script type="application/ld+json">
+            {"@type":"Product","name":"SSD NVMe 1TB","image":"http://cdn.loja.com/ssd.jpg","offers":{"@type":"Offer","price":"399.90","priceCurrency":"BRL","availability":"https://schema.org/OutOfStock"}}
+          </script>
+        </head><body></body></html>
+    "#;
+    let parsed_oos = parse_product_html(
+        "https://www.kabum.com.br/produto/999".to_string(),
+        jsonld_oos.to_string(),
+    )
+    .unwrap();
+    assert!(parsed_oos.is_out_of_stock);
+    assert_eq!(
+        parsed_oos.image_url.as_deref(),
+        Some("https://cdn.loja.com/ssd.jpg")
+    );
+
+    // 2. Shopee sold out via stock = 0 + raw CDN fallback image
+    let shopee_oos = r#"
+        <html><body>
+          <script>window.__INITIAL_STATE__ = {"item":{"name":"Fone Bluetooth X","stock":0,"price_min":5990000}};</script>
+          <div data-img="https://down-br.img.susercontent.com/file/br-11134207-7qukw-fonex12345.webp"></div>
+        </body></html>
+    "#;
+    let parsed_shopee = parse_product_html(
+        "https://shopee.com.br/Fone-Bluetooth-X-i.1.2".to_string(),
+        shopee_oos.to_string(),
+    )
+    .unwrap();
+    assert!(parsed_shopee.is_out_of_stock);
+    assert_eq!(
+        parsed_shopee.image_url.as_deref(),
+        Some("https://down-br.img.susercontent.com/file/br-11134207-7qukw-fonex12345.webp")
+    );
+
+    // 3. AliExpress image via raw HTML CDN fallback + http->https upgrade + unavailable text
+    let ali_oos = r#"
+        <html><body>
+          <h1>Cabo USB-C 100W Essager</h1>
+          <img data-src="http://ae01.alicdn.com/kf/S987654321cabousbc.jpg" />
+          <p>Este produto não está mais disponível</p>
+        </body></html>
+    "#;
+    let parsed_ali = parse_product_html(
+        "https://pt.aliexpress.com/item/100500111.html".to_string(),
+        ali_oos.to_string(),
+    )
+    .unwrap();
+    assert!(parsed_ali.is_out_of_stock);
+    assert_eq!(
+        parsed_ali.image_url.as_deref(),
+        Some("https://ae01.alicdn.com/kf/S987654321cabousbc.jpg")
+    );
+
+    // 4. Meta crawler (facebookexternalhit) fallback when Browser & WhatsApp lack image
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test server");
+    let addr = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        for _ in 0..3 {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let read = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..read]);
+                let body = if req.contains("facebookexternalhit") {
+                    r#"<html><head><meta property="og:title" content="Controle 8BitDo Ultimate 2C" /><meta property="og:image" content="https://ae-pic-a1.aliexpress-media.com/kf/S8bitdo123456.jpg" /><meta property="og:description" content="R$ 159,90" /></head><body></body></html>"#
+                } else {
+                    r#"<html><head><title>AliExpress</title></head><body><div id="root"></div></body></html>"#
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        }
+    });
+
+    let url = format!("http://{addr}/item/100500888.html");
+    let preview = fetch_product_preview(url).expect("should succeed via facebookexternalhit fallback");
+    server.join().unwrap();
+
+    assert_eq!(
+        preview.title.as_deref(),
+        Some("Controle 8BitDo Ultimate 2C")
+    );
+    assert_eq!(
+        preview.image_url.as_deref(),
+        Some("https://ae-pic-a1.aliexpress-media.com/kf/S8bitdo123456.jpg")
+    );
+    assert_eq!(preview.price_cents, Some(15990));
+    assert!(!preview.is_out_of_stock);
+}

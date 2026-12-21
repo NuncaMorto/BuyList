@@ -244,12 +244,43 @@ class WebViewProductExtractor(
                   (h1Text.length >= 8 && h1Text.toLowerCase().indexOf('shopee') !== 0 && h1Text.toLowerCase().indexOf('aliexpress') !== 0) ||
                   (title.length >= 12 && lowerTitle.indexOf('shopee brasil') !== 0 && lowerTitle.indexOf('aliexpress') !== 0 && lowerTitle !== 'shopee');
                 var hasPrice = /(?:R\$|US\$|€|£)\s*\d/.test(bodyText.slice(0, 6000));
-                var hasProductImg = !!document.querySelector(
-                  'img[src*="susercontent.com/file/"], img[src*="cf.shopee"], img[src*="alicdn.com/kf/"], img[src*="aliexpress-media.com/kf/"]'
+                var bestImage = '';
+                try {
+                  var ogImg = document.querySelector('meta[property="og:image:secure_url"], meta[property="og:image"], meta[name="twitter:image"]');
+                  var ogContent = ogImg ? (ogImg.getAttribute('content') || '').trim() : '';
+                  if (ogContent && ogContent.indexOf('logo') === -1 && ogContent.indexOf('deo.shopeemobile.com') === -1 && ogContent.indexOf('alicdn.com/tfs/') === -1) {
+                    bestImage = ogContent;
+                  }
+                  if (!bestImage) {
+                    var imgs = document.querySelectorAll('img, picture source');
+                    for (var i = 0; i < imgs.length; i++) {
+                      var el = imgs[i];
+                      var candidate = (el.currentSrc || el.getAttribute('src') || el.getAttribute('data-src') || el.getAttribute('data-original') || '').trim();
+                      if (!candidate) {
+                        var ss = (el.getAttribute('srcset') || '').trim();
+                        if (ss) candidate = ss.split(',')[0].trim().split(/\s+/)[0];
+                      }
+                      if (!candidate || candidate.indexOf('data:') === 0) continue;
+                      var lc = candidate.toLowerCase();
+                      if (lc.indexOf('logo') !== -1 || lc.indexOf('_50x50') !== -1) continue;
+                      if (lc.indexOf('susercontent.com/file/') !== -1 || lc.indexOf('cf.shopee') !== -1 || lc.indexOf('alicdn.com/kf/') !== -1 || lc.indexOf('aliexpress-media.com/kf/') !== -1) {
+                        bestImage = candidate;
+                        break;
+                      }
+                    }
+                  }
+                } catch (imgErr) {}
+
+                var hasProductImg = !!bestImage || !!document.querySelector(
+                  'img[src*="susercontent.com/file/"], img[data-src*="susercontent.com/file/"], img[src*="cf.shopee"], img[src*="alicdn.com/kf/"], img[data-src*="alicdn.com/kf/"], img[src*="aliexpress-media.com/kf/"]'
                 );
 
                 var hydrated = !blocked && hasNonGenericTitle && (hasPrice || hasProductImg);
                 var html = (!blocked && document.documentElement) ? document.documentElement.outerHTML : '';
+                if (bestImage && html && html.indexOf('name="buylist:image"') === -1) {
+                  var safeImg = bestImage.replace(/"/g, '&quot;');
+                  html = '<meta name="buylist:image" content="' + safeImg + '">' + html;
+                }
                 if (html.length > 800000) {
                   html = html.slice(0, 800000);
                 }
