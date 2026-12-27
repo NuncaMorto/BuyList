@@ -1688,6 +1688,39 @@ fn element_text(el: &scraper::ElementRef<'_>) -> String {
     sanitize_text(&el.text().collect::<Vec<_>>().join(" "))
 }
 
+fn is_amazon_sponsored_card(
+    card: &scraper::ElementRef<'_>,
+    sponsored_link_sel: &Selector,
+    sponsored_label_sel: &Selector,
+) -> bool {
+    if card
+        .value()
+        .attr("class")
+        .is_some_and(|cls| cls.to_ascii_lowercase().contains("adholder"))
+    {
+        return true;
+    }
+    if card.select(sponsored_link_sel).next().is_some() {
+        return true;
+    }
+    for el in card.select(sponsored_label_sel) {
+        let text_low = fold_accents_lower(&element_text(&el));
+        let aria_low = el
+            .value()
+            .attr("aria-label")
+            .map(fold_accents_lower)
+            .unwrap_or_default();
+        if text_low.contains("patrocinado")
+            || text_low.contains("sponsored")
+            || aria_low.contains("patrocinado")
+            || aria_low.contains("sponsored")
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) fn parse_amazon_search_html(
     html: &str,
     max_items: usize,
@@ -1701,6 +1734,13 @@ pub(crate) fn parse_amazon_search_html(
     let doc = Html::parse_document(html);
     let card_sel = Selector::parse(r#"div[data-component-type="s-search-result"][data-asin]"#)
         .expect("valid amazon card selector");
+    let sponsored_link_sel =
+        Selector::parse(r#"a[href*="/sspa/click"], a[href*="gp/slredirect"]"#)
+            .expect("valid sponsored link selector");
+    let sponsored_label_sel = Selector::parse(
+        r#".puis-sponsored-label-text, .s-sponsored-label-text, [aria-label*="Patrocinado"], [aria-label*="Sponsored"]"#,
+    )
+    .expect("valid sponsored label selector");
     let h2_title_sel =
         Selector::parse("h2 a span, h2:not(.a-size-mini) span, h2:not(.a-size-mini)")
             .expect("valid h2 title selector");
@@ -1731,6 +1771,9 @@ pub(crate) fn parse_amazon_search_html(
     for card in doc.select(&card_sel) {
         if hits.len() >= max_items {
             break;
+        }
+        if is_amazon_sponsored_card(&card, &sponsored_link_sel, &sponsored_label_sel) {
+            continue;
         }
         let asin = card
             .value()
@@ -1898,8 +1941,9 @@ fn search_amazon_br(
 ) -> (StoreSearchStatus, Vec<SearchProductHit>) {
     let encoded = percent_encode_query(query);
     let url = format!("https://www.amazon.com.br/s?k={encoded}");
+    let pool_items = (max_items * 2).min(24);
     match fetch_text(client, &url, false) {
-        Ok(html) => match parse_amazon_search_html(&html, max_items) {
+        Ok(html) => match parse_amazon_search_html(&html, pool_items) {
             Ok(hits) => (
                 StoreSearchStatus {
                     store_name: "Amazon".to_string(),
@@ -2387,8 +2431,9 @@ fn search_buscape(
 ) -> (StoreSearchStatus, Vec<SearchProductHit>) {
     let encoded = percent_encode_query(query);
     let url = format!("https://www.buscape.com.br/search?q={encoded}");
+    let pool_items = (max_items * 2).min(24);
     match fetch_text(client, &url, false) {
-        Ok(html) => match parse_buscape_search_html(&html, max_items) {
+        Ok(html) => match parse_buscape_search_html(&html, pool_items) {
             Ok(hits) => (
                 StoreSearchStatus {
                     store_name: "Buscapé".to_string(),
@@ -2562,6 +2607,36 @@ fn select_providers_for_query(
     providers
 }
 
+const GENERIC_MODIFIERS: &[&str] = &[
+    "masculino", "feminino", "infantil", "unissex", "adulto", "juvenil",
+    "preto", "preta", "branco", "branca", "azul", "vermelho", "vermelha",
+    "verde", "cinza", "rosa", "amarelo", "bege", "marrom", "roxo",
+    "grande", "pequeno", "medio", "original", "oficial", "novo", "nova",
+    "kit", "combo", "pack", "barato", "promocao", "oferta",
+];
+
+const INDIRECT_QUALIFIER_SUFFIXES: &[&str] = &[
+    "p/ carrinho",
+    "p/ carrinhos",
+    "para carrinho",
+    "para carrinhos",
+    "p/ pista",
+    "para pista",
+    "similar a",
+    "igual a",
+    "inspirado em",
+    "compativel com",
+    "estilo",
+    "tipo",
+    "similar",
+    "igual",
+    "inspirado",
+    "compativel",
+    "para",
+    "p/",
+    "pra",
+];
+
 fn query_tokens(query: &str) -> Vec<String> {
     let stopwords = [
         "de", "da", "do", "das", "dos", "em", "na", "no", "nas", "nos", "para", "por", "com",
@@ -2574,36 +2649,377 @@ fn query_tokens(query: &str) -> Vec<String> {
         .collect()
 }
 
-fn relevance_score(hit: &SearchProductHit, query_folded: &str, tokens: &[String]) -> f32 {
+fn compact_alnum(s: &str) -> String {
+    fold_accents_lower(s)
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+fn normalize_pt_stem(tok: &str) -> &str {
+    if tok.len() >= 4
+        && tok.ends_with('s')
+        && !tok.ends_with("ss")
+        && !tok.ends_with("is")
+        && !tok.ends_with("us")
+        && tok != "wheels"
+    {
+        &tok[..tok.len() - 1]
+    } else {
+        tok
+    }
+}
+
+fn alnum_word_spans(folded: &str) -> Vec<(usize, usize, &str)> {
+    let mut spans = Vec::new();
+    let mut start: Option<usize> = None;
+    for (idx, ch) in folded.char_indices() {
+        if ch.is_alphanumeric() {
+            if start.is_none() {
+                start = Some(idx);
+            }
+        } else if let Some(s) = start.take() {
+            spans.push((s, idx, &folded[s..idx]));
+        }
+    }
+    if let Some(s) = start {
+        spans.push((s, folded.len(), &folded[s..]));
+    }
+    spans
+}
+
+fn alnum_words(folded: &str) -> Vec<&str> {
+    folded
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+fn adjacent_words_match_compact_span(
+    words: &[&str],
+    compact_target: &str,
+    max_window: usize,
+) -> bool {
+    if compact_target.len() < 4 || words.is_empty() {
+        return false;
+    }
+    let target_stem = normalize_pt_stem(compact_target);
+    let max_win = max_window.max(1);
+    let mut buf_exact = String::new();
+    let mut buf_stem = String::new();
+    for start in 0..words.len() {
+        buf_exact.clear();
+        buf_stem.clear();
+        let max_end = (start + max_win).min(words.len());
+        for w in &words[start..max_end] {
+            buf_exact.push_str(w);
+            buf_stem.push_str(normalize_pt_stem(w));
+            if buf_exact.len() > compact_target.len() + 2
+                && buf_stem.len() > compact_target.len() + 2
+            {
+                break;
+            }
+            if buf_exact == compact_target
+                || buf_exact == target_stem
+                || buf_stem == compact_target
+                || buf_stem == target_stem
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn adjacent_words_match_compact(words: &[&str], compact_target: &str) -> bool {
+    adjacent_words_match_compact_span(words, compact_target, 3)
+}
+
+fn find_compact_match_starts(
+    word_spans: &[(usize, usize, &str)],
+    compact_target: &str,
+    max_window: usize,
+) -> Vec<usize> {
+    let mut starts = Vec::new();
+    if compact_target.len() < 2 || word_spans.is_empty() {
+        return starts;
+    }
+    let target_stem = normalize_pt_stem(compact_target);
+    let max_win = max_window.max(1);
+    let mut buf_exact = String::new();
+    let mut buf_stem = String::new();
+    for start in 0..word_spans.len() {
+        buf_exact.clear();
+        buf_stem.clear();
+        let max_end = (start + max_win).min(word_spans.len());
+        for &(_, _, w) in &word_spans[start..max_end] {
+            buf_exact.push_str(w);
+            buf_stem.push_str(normalize_pt_stem(w));
+            if buf_exact.len() > compact_target.len() + 2
+                && buf_stem.len() > compact_target.len() + 2
+            {
+                break;
+            }
+            if buf_exact == compact_target
+                || buf_exact == target_stem
+                || buf_stem == compact_target
+                || buf_stem == target_stem
+            {
+                starts.push(word_spans[start].0);
+                break;
+            }
+        }
+    }
+    starts
+}
+
+fn word_matches_token(words: &[&str], token: &str) -> bool {
+    let tok_stem = normalize_pt_stem(token);
+    let allow_prefix = token.len() >= 4;
+    for &word in words {
+        let w_stem = normalize_pt_stem(word);
+        if word == token || w_stem == tok_stem {
+            return true;
+        }
+        if allow_prefix && (word.starts_with(token) || word.starts_with(tok_stem)) {
+            return true;
+        }
+    }
+    if token.len() >= 5 {
+        return adjacent_words_match_compact(words, token);
+    }
+    false
+}
+
+fn core_query_tokens(tokens: &[String]) -> Vec<String> {
+    let core: Vec<String> = tokens
+        .iter()
+        .filter(|tok| {
+            !GENERIC_MODIFIERS.contains(&tok.as_str())
+                && !GENERIC_MODIFIERS.contains(&normalize_pt_stem(tok))
+        })
+        .cloned()
+        .collect();
+    if core.is_empty() {
+        tokens.to_vec()
+    } else {
+        core
+    }
+}
+
+fn prefix_ends_with_word_bound(prefix: &str, suffix: &str) -> bool {
+    if prefix == suffix {
+        return true;
+    }
+    if let Some(rest) = prefix.strip_suffix(suffix) {
+        return rest
+            .chars()
+            .next_back()
+            .is_some_and(|ch| !ch.is_alphanumeric());
+    }
+    false
+}
+
+fn brand_matches_query(
+    query_folded: &str,
+    compact_query: &str,
+    core_tokens: &[String],
+    brand_words: &[&str],
+    compact_brand: &str,
+) -> bool {
+    if brand_words.is_empty() {
+        return false;
+    }
+    let is_hotwheels_query = compact_query.contains("hotwheels")
+        || query_folded.contains("hot wheels")
+        || query_folded.contains("hotwheels");
+    if is_hotwheels_query && compact_brand.contains("mattel") {
+        return true;
+    }
+    if compact_query.len() >= 5
+        && (adjacent_words_match_compact(brand_words, compact_query)
+            || compact_brand.contains(compact_query))
+    {
+        return true;
+    }
+    !core_tokens.is_empty()
+        && core_tokens
+            .iter()
+            .all(|tok| word_matches_token(brand_words, tok) || (tok.len() >= 5 && compact_brand.contains(tok)))
+}
+
+fn is_indirect_or_knockoff_hit(
+    query_folded: &str,
+    compact_query: &str,
+    core_tokens: &[String],
+    title_f: &str,
+    title_spans: &[(usize, usize, &str)],
+    brand_words: &[&str],
+    compact_brand: &str,
+    max_phrase_span: usize,
+) -> bool {
+    if brand_matches_query(query_folded, compact_query, core_tokens, brand_words, compact_brand) {
+        return false;
+    }
+
+    let mut match_starts = Vec::new();
+    if compact_query.len() >= 4 {
+        match_starts = find_compact_match_starts(title_spans, compact_query, max_phrase_span);
+    }
+    if match_starts.is_empty() {
+        for tok in core_tokens {
+            match_starts.extend(find_compact_match_starts(title_spans, tok, 3));
+        }
+    }
+    if match_starts.is_empty() {
+        return false;
+    }
+
+    let is_preceded_by_qualifier = |byte_start: usize| -> bool {
+        let prefix = title_f[..byte_start].trim_end();
+        if prefix.is_empty() {
+            return false;
+        }
+        INDIRECT_QUALIFIER_SUFFIXES.iter().any(|suffix| {
+            // Skip qualifier if the user explicitly searched for it (e.g., "estilo", "compativel", "para").
+            let suffix_head = suffix.split_whitespace().next().unwrap_or(suffix);
+            if query_folded == *suffix
+                || query_folded.starts_with(&format!("{suffix_head} "))
+                || query_folded.contains(&format!(" {suffix_head} "))
+                || query_folded.ends_with(&format!(" {suffix_head}"))
+            {
+                return false;
+            }
+            prefix_ends_with_word_bound(prefix, suffix)
+        })
+    };
+
+    match_starts.iter().all(|&s| is_preceded_by_qualifier(s))
+}
+
+struct HitEvaluation {
+    tier: u8,
+    score: f32,
+}
+
+fn evaluate_hit_relevance(
+    hit: &SearchProductHit,
+    query_folded: &str,
+    compact_query: &str,
+    tokens: &[String],
+    core_tokens: &[String],
+    raw_word_span: usize,
+) -> HitEvaluation {
+    if tokens.is_empty() {
+        return HitEvaluation {
+            tier: 3,
+            score: 0.0,
+        };
+    }
+
     let title_f = fold_accents_lower(&hit.title);
+    let title_spans = alnum_word_spans(&title_f);
+    let title_words: Vec<&str> = title_spans.iter().map(|&(_, _, w)| w).collect();
     let brand_f = hit
         .brand
         .as_deref()
         .map(fold_accents_lower)
         .unwrap_or_default();
-    let cat_f = hit
-        .category_hint
-        .as_deref()
-        .map(fold_accents_lower)
-        .unwrap_or_default();
+    let brand_words = alnum_words(&brand_f);
+    let compact_brand = compact_alnum(&brand_f);
 
-    let mut score = 0.0_f32;
-    if !tokens.is_empty() {
-        let mut matched = 0.0_f32;
-        for tok in tokens {
-            if title_f.contains(tok) {
-                matched += 1.0;
-            } else if brand_f.contains(tok) {
-                matched += 0.7;
-            } else if cat_f.contains(tok) {
-                matched += 0.45;
-            }
+    let brand_official =
+        brand_matches_query(query_folded, compact_query, core_tokens, &brand_words, &compact_brand);
+
+    let phrase_in_title = compact_query.len() >= 5
+        && adjacent_words_match_compact_span(&title_words, compact_query, raw_word_span);
+    let phrase_in_brand = compact_query.len() >= 5
+        && (adjacent_words_match_compact_span(&brand_words, compact_query, raw_word_span)
+            || compact_brand.contains(compact_query));
+    let phrase_match = phrase_in_title || phrase_in_brand;
+
+    let token_hits_title_or_brand = |tok: &str| -> (bool, bool) {
+        let in_title = word_matches_token(&title_words, tok);
+        let in_brand = word_matches_token(&brand_words, tok)
+            || (tok.len() >= 5 && compact_brand.contains(tok));
+        (in_title, in_brand)
+    };
+
+    let mut matched_total = 0usize;
+    let mut matched_weight = 0.0_f32;
+    for tok in tokens {
+        let (in_title, in_brand) = token_hits_title_or_brand(tok);
+        if in_title {
+            matched_total += 1;
+            matched_weight += 1.0;
+        } else if in_brand {
+            matched_total += 1;
+            matched_weight += 0.75;
         }
-        score += (matched / tokens.len() as f32) * 100.0;
     }
 
-    if !query_folded.is_empty() && title_f.contains(query_folded) {
+    let mut matched_core = 0usize;
+    for tok in core_tokens {
+        let (in_title, in_brand) = token_hits_title_or_brand(tok);
+        if in_title || in_brand {
+            matched_core += 1;
+        }
+    }
+
+    if phrase_match {
+        matched_total = tokens.len();
+        matched_core = core_tokens.len();
+        matched_weight = matched_weight.max(tokens.len() as f32 * if phrase_in_title { 1.0 } else { 0.8 });
+    }
+
+    let is_indirect = if matched_core == 0 {
+        false
+    } else {
+        is_indirect_or_knockoff_hit(
+            query_folded,
+            compact_query,
+            core_tokens,
+            &title_f,
+            &title_spans,
+            &brand_words,
+            &compact_brand,
+            raw_word_span,
+        )
+    };
+
+    let ratio = matched_total as f32 / tokens.len() as f32;
+    let tier = if matched_total == 0 || (!core_tokens.is_empty() && matched_core == 0) {
+        0
+    } else if !is_indirect
+        && (phrase_match || (matched_core == core_tokens.len() && ratio >= 0.75))
+    {
+        3
+    } else if !is_indirect && matched_core >= 1 && ratio >= 0.5 {
+        2
+    } else {
+        1
+    };
+
+    let mut score = (matched_weight / tokens.len() as f32) * 100.0;
+    if phrase_in_title {
         score += 18.0;
+    }
+    if brand_official {
+        score += 25.0;
+    }
+    let title_starts_with_query = if compact_query.len() >= 4 {
+        let starts_compact = find_compact_match_starts(&title_spans, compact_query, raw_word_span);
+        starts_compact.first().is_some_and(|&pos| pos == title_spans[0].0)
+    } else {
+        title_words
+            .first()
+            .is_some_and(|w| word_matches_token(&[*w], &tokens[0]))
+    };
+    if title_starts_with_query {
+        score += 14.0;
+    }
+    if is_indirect {
+        score -= 40.0;
     }
     if hit.price_cents.is_some() {
         score += 6.0;
@@ -2617,39 +3033,8 @@ fn relevance_score(hit: &SearchProductHit, query_folded: &str, tokens: &[String]
     if !hit.specs.is_empty() {
         score += 2.0;
     }
-    score
-}
 
-fn relevance_tier(hit: &SearchProductHit, tokens: &[String]) -> u8 {
-    if tokens.is_empty() {
-        return 1;
-    }
-    let title_f = fold_accents_lower(&hit.title);
-    let brand_f = hit
-        .brand
-        .as_deref()
-        .map(fold_accents_lower)
-        .unwrap_or_default();
-    let cat_f = hit
-        .category_hint
-        .as_deref()
-        .map(fold_accents_lower)
-        .unwrap_or_default();
-
-    let mut hits = 0usize;
-    for tok in tokens {
-        if title_f.contains(tok) || brand_f.contains(tok) || cat_f.contains(tok) {
-            hits += 1;
-        }
-    }
-    let ratio = hits as f32 / tokens.len() as f32;
-    if ratio >= 0.7 {
-        2
-    } else if hits > 0 {
-        1
-    } else {
-        0
-    }
+    HitEvaluation { tier, score }
 }
 
 fn hit_completeness_score(hit: &SearchProductHit) -> u8 {
@@ -2687,12 +3072,64 @@ fn is_better_duplicate(candidate: &SearchProductHit, existing: &SearchProductHit
     }
 }
 
+fn interleave_tier_buckets(
+    buckets_map: BTreeMap<String, Vec<(f32, SearchProductHit)>>,
+) -> Vec<SearchProductHit> {
+    if buckets_map.is_empty() {
+        return Vec::new();
+    }
+    let mut buckets: Vec<(f32, String, std::collections::VecDeque<SearchProductHit>)> =
+        buckets_map
+            .into_iter()
+            .map(|(store_name, mut items)| {
+                items.sort_by(|(sa, a), (sb, b)| {
+                    sb.partial_cmp(sa)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then_with(|| b.price_cents.is_some().cmp(&a.price_cents.is_some()))
+                        .then_with(|| b.image_url.is_some().cmp(&a.image_url.is_some()))
+                        .then_with(|| {
+                            a.price_cents
+                                .unwrap_or(i64::MAX)
+                                .cmp(&b.price_cents.unwrap_or(i64::MAX))
+                        })
+                });
+                let top_score = items.first().map(|(s, _)| *s).unwrap_or(0.0);
+                let queue = items.into_iter().map(|(_, h)| h).collect();
+                (top_score, store_name, queue)
+            })
+            .collect();
+
+    buckets.sort_by(|(sa, na, _), (sb, nb, _)| {
+        sb.partial_cmp(sa)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| na.cmp(nb))
+    });
+
+    let mut out = Vec::new();
+    loop {
+        let mut progressed = false;
+        for (_, _, queue) in &mut buckets {
+            if let Some(hit) = queue.pop_front() {
+                out.push(hit);
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+    out
+}
+
 pub(crate) fn rank_dedup_and_interleave(
     query: &str,
     raw_hits: Vec<SearchProductHit>,
 ) -> Vec<SearchProductHit> {
     let query_folded = fold_accents_lower(query);
+    let compact_query = compact_alnum(query);
     let tokens = query_tokens(query);
+    let core_tokens = core_query_tokens(&tokens);
+    let raw_word_span = alnum_words(&query_folded).len().max(3);
 
     let mut seen_urls = HashSet::new();
     let mut best_by_fp: HashMap<(String, String), usize> = HashMap::new();
@@ -2718,70 +3155,68 @@ pub(crate) fn rank_dedup_and_interleave(
         deduped.push(hit);
     }
 
-    // Group by relevance tier (2 = strong, 1 = partial, 0 = none), then round-robin by store_name within each tier
-    let mut tiered: [BTreeMap<String, Vec<(f32, SearchProductHit)>>; 3] = [
+    // Tiers: 3 = high-precision authentic, 2 = good relevance, 1 = weak/indirect, 0 = discarded.
+    let mut tiered: [BTreeMap<String, Vec<(f32, SearchProductHit)>>; 4] = [
+        BTreeMap::new(),
         BTreeMap::new(),
         BTreeMap::new(),
         BTreeMap::new(),
     ];
 
     for hit in deduped {
-        let tier = relevance_tier(&hit, &tokens) as usize;
-        let score = relevance_score(&hit, &query_folded, &tokens);
-        tiered[tier]
-            .entry(hit.store_name.clone())
-            .or_default()
-            .push((score, hit));
-    }
-
-    let mut result = Vec::new();
-    for tier_idx in (0..3).rev() {
-        let buckets_map = std::mem::take(&mut tiered[tier_idx]);
-        if buckets_map.is_empty() {
+        let eval = evaluate_hit_relevance(
+            &hit,
+            &query_folded,
+            &compact_query,
+            &tokens,
+            &core_tokens,
+            raw_word_span,
+        );
+        if eval.tier == 0 {
             continue;
         }
-        let mut buckets: Vec<(f32, String, std::collections::VecDeque<SearchProductHit>)> =
-            buckets_map
-                .into_iter()
-                .map(|(store_name, mut items)| {
-                    items.sort_by(|(sa, a), (sb, b)| {
-                        sb.partial_cmp(sa)
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                            .then_with(|| b.price_cents.is_some().cmp(&a.price_cents.is_some()))
-                            .then_with(|| b.image_url.is_some().cmp(&a.image_url.is_some()))
-                            .then_with(|| {
-                                a.price_cents
-                                    .unwrap_or(i64::MAX)
-                                    .cmp(&b.price_cents.unwrap_or(i64::MAX))
-                            })
-                    });
-                    let top_score = items.first().map(|(s, _)| *s).unwrap_or(0.0);
-                    let queue = items.into_iter().map(|(_, h)| h).collect();
-                    (top_score, store_name, queue)
-                })
-                .collect();
-
-        buckets.sort_by(|(sa, na, _), (sb, nb, _)| {
-            sb.partial_cmp(sa)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| na.cmp(nb))
-        });
-
-        loop {
-            let mut progressed = false;
-            for (_, _, queue) in &mut buckets {
-                if let Some(hit) = queue.pop_front() {
-                    result.push(hit);
-                    progressed = true;
-                }
-            }
-            if !progressed {
-                break;
-            }
-        }
+        tiered[eval.tier as usize]
+            .entry(hit.store_name.clone())
+            .or_default()
+            .push((eval.score, hit));
     }
 
-    result
+    let tier3 = interleave_tier_buckets(std::mem::take(&mut tiered[3]));
+    let tier2 = interleave_tier_buckets(std::mem::take(&mut tiered[2]));
+    let tier1 = interleave_tier_buckets(std::mem::take(&mut tiered[1]));
+
+    if tier3.len() >= 3 {
+        let mut result = tier3;
+        if result.len() < 8 {
+            result.extend(tier2);
+        }
+        result
+    } else if !tier3.is_empty() || !tier2.is_empty() {
+        let mut result = tier3;
+        result.extend(tier2);
+        result
+    } else {
+        tier1
+    }
+}
+
+fn recompute_store_status_counts(
+    statuses: &mut [StoreSearchStatus],
+    provider_urls: &[HashSet<String>],
+    surviving_hits: &[SearchProductHit],
+) {
+    let surviving_urls: HashSet<String> = surviving_hits
+        .iter()
+        .map(|h| h.url.trim_end_matches('/').to_ascii_lowercase())
+        .collect();
+    for (status, urls) in statuses.iter_mut().zip(provider_urls.iter()) {
+        if status.ok {
+            status.hit_count = urls
+                .iter()
+                .filter(|u| surviving_urls.contains(u.as_str()))
+                .count() as u32;
+        }
+    }
 }
 
 pub fn search_products_multi_store(
@@ -2795,6 +3230,7 @@ pub fn search_products_multi_store(
     let providers = select_providers_for_query(&clean_query, segment);
 
     let mut statuses = Vec::with_capacity(providers.len());
+    let mut provider_urls: Vec<HashSet<String>> = Vec::with_capacity(providers.len());
     let mut all_hits = Vec::new();
 
     std::thread::scope(|scope| {
@@ -2812,13 +3248,28 @@ pub fn search_products_multi_store(
 
         for handle in handles {
             if let Ok((status, hits)) = handle.join() {
+                let urls = hits
+                    .iter()
+                    .map(|h| h.url.trim_end_matches('/').to_ascii_lowercase())
+                    .collect();
+                provider_urls.push(urls);
                 statuses.push(status);
                 all_hits.extend(hits);
             }
         }
     });
 
-    let hits = rank_dedup_and_interleave(&clean_query, all_hits);
+    let mut hits = rank_dedup_and_interleave(&clean_query, all_hits);
+    let mut counts_by_store: HashMap<String, usize> = HashMap::new();
+    hits.retain(|hit| {
+        let count = counts_by_store.entry(hit.store_key.clone()).or_insert(0);
+        if *count >= max_items {
+            return false;
+        }
+        *count += 1;
+        true
+    });
+    recompute_store_status_counts(&mut statuses, &provider_urls, &hits);
 
     Ok(MultiStoreSearchResponse {
         query: clean_query,
@@ -3997,5 +4448,310 @@ mod tests {
             "https://example.com"
         );
         assert_eq!(normalize_colon_spacing("Tela 16:9 às 10:30"), "Tela 16:9 às 10:30");
+    }
+
+    fn make_test_hit(
+        id: &str,
+        store: &str,
+        store_key: &str,
+        title: &str,
+        brand: Option<&str>,
+        category_hint: Option<&str>,
+        price: i64,
+    ) -> SearchProductHit {
+        SearchProductHit {
+            id: id.to_string(),
+            title: title.to_string(),
+            url: format!("https://{store_key}.example.com/{id}"),
+            store_name: store.to_string(),
+            store_key: store_key.to_string(),
+            brand: brand.map(str::to_string),
+            image_url: None,
+            price_cents: Some(price),
+            list_price_cents: None,
+            currency: "BRL".to_string(),
+            installments_text: None,
+            rating: None,
+            review_count: None,
+            available_sizes: Vec::new(),
+            material_summary: None,
+            variants: Vec::new(),
+            specs: Vec::new(),
+            category_hint: category_hint.map(str::to_string),
+            needs_detail_fetch: false,
+        }
+    }
+
+    #[test]
+    fn hotwheels_search_filters_sponsored_irrelevant_and_knockoff_hits() {
+        // 1. Amazon HTML skips sponsored cards (AdHolder, /sspa/click, gp/slredirect, Patrocinado label)
+        // before counting toward max_items.
+        let amazon_html = r#"
+        <html><body>
+          <div class="s-result-item AdHolder" data-component-type="s-search-result" data-asin="B0ADHOLDER">
+            <h2><span>Carrinho Genérico Anúncio</span></h2>
+            <span class="a-price"><span class="a-offscreen">R$ 29,90</span></span>
+          </div>
+          <div data-component-type="s-search-result" data-asin="B0SSPACLIC">
+            <h2><a href="/sspa/click?ie=UTF8&sp_csd=d2lkZ2V0"><span>Carrinho Patrocinado Link</span></a></h2>
+            <span class="a-price"><span class="a-offscreen">R$ 39,90</span></span>
+          </div>
+          <div data-component-type="s-search-result" data-asin="B0SLREDIR1">
+            <h2><a href="/gp/slredirect/picassoRedirect.html?url=abc"><span>Carrinho Redirect</span></a></h2>
+            <span class="a-price"><span class="a-offscreen">R$ 49,90</span></span>
+          </div>
+          <div data-component-type="s-search-result" data-asin="B0PATROCLB">
+            <span class="puis-sponsored-label-text">Patrocinado</span>
+            <h2><span>Pista Patrocinada</span></h2>
+            <span class="a-price"><span class="a-offscreen">R$ 59,90</span></span>
+          </div>
+          <div data-component-type="s-search-result" data-asin="B0ARIAATTR">
+            <span aria-label="Patrocinado - deixe seu feedback"></span>
+            <h2><span>Carrinho Aria Patrocinado</span></h2>
+            <span class="a-price"><span class="a-offscreen">R$ 69,90</span></span>
+          </div>
+          <div data-component-type="s-search-result" data-asin="B0REALHW01">
+            <h2 class="a-size-mini"><span>Mattel</span></h2>
+            <h2><span>Carro RC Hot Wheels 1:24</span></h2>
+            <span class="a-price"><span class="a-offscreen">R$ 129,90</span></span>
+          </div>
+          <div data-component-type="s-search-result" data-asin="B0REALHW02">
+            <h2 class="a-size-mini"><span>Hot Wheels</span></h2>
+            <h2><span>Pista Hot Wheels - Garagem Mega Loop - MATTEL</span></h2>
+            <span class="a-price"><span class="a-offscreen">R$ 249,90</span></span>
+          </div>
+        </body></html>
+        "#;
+        let amz_hits = parse_amazon_search_html(amazon_html, 2).unwrap();
+        assert_eq!(amz_hits.len(), 2);
+        assert_eq!(amz_hits[0].id, "amazon_br:B0REALHW01");
+        assert_eq!(amz_hits[1].id, "amazon_br:B0REALHW02");
+
+        // 2. Ranking discards unrelated VTEX items (even with category_hint) and drops indirect/knockoff
+        // Tier 1 items when authentic Tier 3 hits exist.
+        let mut mixed = amz_hits;
+        mixed.push(make_test_hit(
+            "vtex-soap",
+            "Drogaria SP",
+            "drogaria_sp",
+            "Kit Sabonete Alma de Flores",
+            Some("Memphis"),
+            Some("hotwheels promo"),
+            1990,
+        ));
+        mixed.push(make_test_hit(
+            "generic-car",
+            "Amazon",
+            "amazon_br",
+            "Carrinho Polibrinq",
+            Some("Polibrinq"),
+            None,
+            4990,
+        ));
+        mixed.push(make_test_hit(
+            "knockoff-1",
+            "Magalu",
+            "magazineluiza",
+            "Kit 6 Carrinhos De Fricção Racing Estilo Hotwheels",
+            Some("Generic"),
+            None,
+            5990,
+        ));
+        mixed.push(make_test_hit(
+            "indirect-1",
+            "Plimshop",
+            "plimshop",
+            "Pista P/ Carrinho Hotwheels Grande Cidade - Plimshop",
+            Some("Plimshop"),
+            None,
+            8990,
+        ));
+        mixed.push(make_test_hit(
+            "indirect-2",
+            "Plimshop",
+            "plimshop",
+            "Pista P/ Carrinho Hot Wheels Grande Cidade - Plimshop",
+            Some("Plimshop"),
+            None,
+            9990,
+        ));
+        mixed.push(make_test_hit(
+            "real-hw-3",
+            "RiHappy",
+            "rihappy",
+            "Hot Wheels Pack 5 Carrinhos Sortidos",
+            Some("Mattel"),
+            None,
+            7990,
+        ));
+        mixed.push(make_test_hit(
+            "case-legit",
+            "Expositor",
+            "expositor",
+            "Case Expositor Miniatura 1/64 The King Of Boxes Hotwheels",
+            Some("The King Of Boxes"),
+            None,
+            14990,
+        ));
+
+        let ranked = rank_dedup_and_interleave("hotwheels", mixed);
+        let titles: Vec<&str> = ranked.iter().map(|h| h.title.as_str()).collect();
+        assert!(titles.contains(&"Carro RC Hot Wheels 1:24"));
+        assert!(titles.contains(&"Pista Hot Wheels - Garagem Mega Loop - MATTEL"));
+        assert!(titles.contains(&"Hot Wheels Pack 5 Carrinhos Sortidos"));
+        assert!(!titles.contains(&"Kit Sabonete Alma de Flores"));
+        assert!(!titles.contains(&"Carrinho Polibrinq"));
+        assert!(!titles.contains(&"Kit 6 Carrinhos De Fricção Racing Estilo Hotwheels"));
+        assert!(!titles.contains(&"Pista P/ Carrinho Hotwheels Grande Cidade - Plimshop"));
+        assert!(!titles.contains(&"Pista P/ Carrinho Hot Wheels Grande Cidade - Plimshop"));
+        // Official Hot Wheels / Mattel hits outrank third-party expositor cases.
+        assert_ne!(
+            ranked.first().map(|h| h.title.as_str()),
+            Some("Case Expositor Miniatura 1/64 The King Of Boxes Hotwheels")
+        );
+    }
+
+    #[test]
+    fn matches_joined_and_separated_compounds_bidirectionally() {
+        let airfryer = rank_dedup_and_interleave(
+            "airfryer",
+            vec![
+                make_test_hit("af-1", "Fast Shop", "fast_shop", "Air Fryer Mondial 4L", Some("Mondial"), None, 39990),
+                make_test_hit("af-bad", "Fast Shop", "fast_shop", "Ar Condicionado Split", Some("LG"), None, 199990),
+            ],
+        );
+        assert_eq!(airfryer.len(), 1);
+        assert_eq!(airfryer[0].title, "Air Fryer Mondial 4L");
+
+        let air_fryer_sep = rank_dedup_and_interleave(
+            "air fryer",
+            vec![make_test_hit("af-2", "Fast Shop", "fast_shop", "AirFryer Oster Compacta", Some("Oster"), None, 34990)],
+        );
+        assert_eq!(air_fryer_sep.len(), 1);
+
+        let dryfit = rank_dedup_and_interleave(
+            "dryfit",
+            vec![
+                make_test_hit("df-1", "Nike", "nike", "Camiseta Dry-Fit Nike", Some("Nike"), None, 12990),
+                make_test_hit("df-bad", "Nike", "nike", "Meia Algodão Casual", Some("Nike"), None, 2990),
+            ],
+        );
+        assert_eq!(dryfit.len(), 1);
+        assert_eq!(dryfit[0].title, "Camiseta Dry-Fit Nike");
+
+        let ua = rank_dedup_and_interleave(
+            "underarmour",
+            vec![
+                make_test_hit("ua-1", "Under Armour", "under_armour", "Short Under Armour Launch", Some("Under Armour"), None, 14990),
+                make_test_hit("ua-bad", "C&A", "cea", "Jaqueta Jeans Masculina", Some("C&A"), None, 19990),
+            ],
+        );
+        assert_eq!(ua.len(), 1);
+        assert_eq!(ua[0].title, "Short Under Armour Launch");
+
+        let hw_sep = rank_dedup_and_interleave(
+            "hot wheels",
+            vec![make_test_hit("hw-c", "Amazon", "amazon_br", "Carro RC HotWheels 1:18", None, None, 18990)],
+        );
+        assert_eq!(hw_sep.len(), 1);
+    }
+
+    #[test]
+    fn enforces_word_boundaries_pt_br_plurals_and_core_tokens() {
+        assert_eq!(normalize_pt_stem("shorts"), "short");
+        assert_eq!(normalize_pt_stem("carrinhos"), "carrinho");
+        assert_eq!(normalize_pt_stem("fones"), "fone");
+        assert_eq!(normalize_pt_stem("camisetas"), "camiseta");
+        assert_eq!(normalize_pt_stem("tenis"), "tenis");
+        assert_eq!(normalize_pt_stem("gratis"), "gratis");
+        assert_eq!(normalize_pt_stem("lapis"), "lapis");
+        assert_eq!(normalize_pt_stem("pais"), "pais");
+        assert_eq!(normalize_pt_stem("wheels"), "wheels");
+
+        let short_hits = rank_dedup_and_interleave(
+            "short masculino academia",
+            vec![
+                make_test_hit("s-ok", "Under Armour", "under_armour", "Shorts Masculino Esportivo Academia", Some("Under Armour"), None, 11990),
+                make_test_hit("s-bad", "C&A", "cea", "Boné Masculino Preto", Some("C&A"), None, 4990),
+            ],
+        );
+        assert_eq!(short_hits.len(), 1);
+        assert_eq!(short_hits[0].title, "Shorts Masculino Esportivo Academia");
+
+        let sol_hits = rank_dedup_and_interleave(
+            "sol",
+            vec![
+                make_test_hit("sol-bad", "Fast Shop", "fast_shop", "Console PS5 Slim", Some("Sony"), None, 379900),
+                make_test_hit("sol-ok", "Drogaria SP", "drogaria_sp", "Protetor Sol FPS 50", Some("La Roche"), None, 8990),
+            ],
+        );
+        assert_eq!(sol_hits.len(), 1);
+        assert_eq!(sol_hits[0].title, "Protetor Sol FPS 50");
+    }
+
+    #[test]
+    fn recomputes_store_statuses_hit_count_after_filtering() {
+        let surviving = vec![
+            make_test_hit("amz-1", "Amazon", "amazon_br", "Carro RC Hot Wheels", Some("Mattel"), None, 12990),
+            make_test_hit("bp-1", "Netshoes", "netshoes", "Tênis Hot Wheels Infantil", Some("Mattel"), None, 15990),
+        ];
+        let mut statuses = vec![
+            StoreSearchStatus {
+                store_name: "Amazon".to_string(),
+                store_key: "amazon_br".to_string(),
+                hit_count: 5,
+                ok: true,
+                error_hint: None,
+            },
+            StoreSearchStatus {
+                store_name: "Buscapé".to_string(),
+                store_key: "buscape".to_string(),
+                hit_count: 4,
+                ok: true,
+                error_hint: None,
+            },
+            StoreSearchStatus {
+                store_name: "Drogaria SP".to_string(),
+                store_key: "drogaria_sp".to_string(),
+                hit_count: 3,
+                ok: true,
+                error_hint: None,
+            },
+            StoreSearchStatus {
+                store_name: "Samsung".to_string(),
+                store_key: "samsung".to_string(),
+                hit_count: 0,
+                ok: false,
+                error_hint: Some("Timeout".to_string()),
+            },
+        ];
+        let provider_urls = vec![
+            [
+                "https://amazon_br.example.com/amz-1",
+                "https://amazon_br.example.com/dropped-1",
+            ]
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+            [
+                "https://netshoes.example.com/bp-1",
+                "https://plimshop.example.com/knockoff",
+            ]
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+            ["https://drogaria_sp.example.com/soap"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            HashSet::new(),
+        ];
+
+        recompute_store_status_counts(&mut statuses, &provider_urls, &surviving);
+        assert_eq!(statuses[0].hit_count, 1);
+        assert_eq!(statuses[1].hit_count, 1);
+        assert_eq!(statuses[2].hit_count, 0);
+        assert_eq!(statuses[3].hit_count, 0);
+        assert!(!statuses[3].ok);
     }
 }

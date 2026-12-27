@@ -13,7 +13,7 @@
 - `buylist-core/src/adapters.rs` — 12 BR/global store adapters + Shopee/AliExpress CDN/srcset/hash image extractors + out-of-stock detection
 - `buylist-core/src/stores.rs` & `url_cleaner.rs` — store/shortener detection (`s.shopee.com.br`, `br.shp.ee`, `a.aliexpress.com`), batch URL extraction & tracking stripper
 - `buylist-core/src/domain.rs` & `price.rs` — recurring transitions (`INTERVAL_DAYS`/`ON_DEPLETION`) & BRL/USD price parser
-- `buylist-core/tests/` — Rust unit + fixture tests (`36` tests)
+- `buylist-core/tests/` — Rust unit + fixture tests (`40` tests)
 
 ### Android Bridge & Data (`core-ffi/`, `app/.../data/`, `app/.../share/`)
 - `core-ffi/build.gradle.kts` — Gobley Cargo + UniFFI config (`NDK 29.0.14206865`)
