@@ -4,6 +4,7 @@ pub mod domain;
 pub mod fetcher;
 pub mod parser;
 pub mod price;
+pub mod search;
 pub mod stores;
 pub mod url_cleaner;
 
@@ -143,6 +144,25 @@ pub fn compute_monthly_recurring_cost_cents(items: Vec<RecurringCostInput>) -> i
     budget::compute_monthly_recurring_cost_cents(items)
 }
 
+pub use search::{
+    MultiStoreSearchResponse, ProductDetailsResult, ProductSpec, ProductVariantOption,
+    SearchProductHit, SearchSegment, StoreSearchStatus,
+};
+
+#[uniffi::export]
+pub fn search_products_multi_store(
+    query: String,
+    segment: SearchSegment,
+    max_per_store: u32,
+) -> Result<MultiStoreSearchResponse, CoreError> {
+    search::search_products_multi_store(query, segment, max_per_store)
+}
+
+#[uniffi::export]
+pub fn fetch_product_details(url: String) -> Result<ProductDetailsResult, CoreError> {
+    search::fetch_product_details(url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,7 +175,11 @@ mod tests {
         );
         assert_eq!(
             detect_store_name("https://www.kabum.com.br/produto/123".to_string()),
-            "kabum.com.br"
+            "KaBuM!"
+        );
+        assert_eq!(
+            detect_store_name("https://www.lojinhaexemplo.com.br/produto/123".to_string()),
+            "lojinhaexemplo.com.br"
         );
     }
 }

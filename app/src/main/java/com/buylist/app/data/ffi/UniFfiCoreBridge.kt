@@ -6,7 +6,14 @@ import com.buylist.app.model.BuyItem
 import com.buylist.app.model.ItemKind
 import com.buylist.app.model.ItemStatus
 import com.buylist.app.model.LinkPreviewResult
+import com.buylist.app.model.MultiStoreSearchResult
+import com.buylist.app.model.ProductDetails
+import com.buylist.app.model.ProductSpec
+import com.buylist.app.model.ProductVariantOption
 import com.buylist.app.model.RecurrenceMode
+import com.buylist.app.model.SearchProductHit
+import com.buylist.app.model.SearchSegment
+import com.buylist.app.model.StoreSearchStatus
 import com.buylist.app.share.ShareIntentParser
 import com.buylist.app.share.SharedTextHints
 import kotlinx.coroutines.CoroutineDispatcher
@@ -16,20 +23,29 @@ import uniffi.buylist_core.BudgetItemInput as FfiBudgetItemInput
 import uniffi.buylist_core.BudgetStrategy as FfiBudgetStrategy
 import uniffi.buylist_core.ItemKind as FfiItemKind
 import uniffi.buylist_core.ItemStatus as FfiItemStatus
+import uniffi.buylist_core.MultiStoreSearchResponse as FfiMultiStoreSearchResponse
+import uniffi.buylist_core.ProductDetailsResult as FfiProductDetailsResult
 import uniffi.buylist_core.ProductPreview as FfiProductPreview
+import uniffi.buylist_core.ProductSpec as FfiProductSpec
+import uniffi.buylist_core.ProductVariantOption as FfiProductVariantOption
 import uniffi.buylist_core.RecurrenceMode as FfiRecurrenceMode
 import uniffi.buylist_core.RecurrenceTransition as FfiRecurrenceTransition
 import uniffi.buylist_core.RecurringCostInput as FfiRecurringCostInput
+import uniffi.buylist_core.SearchProductHit as FfiSearchProductHit
+import uniffi.buylist_core.SearchSegment as FfiSearchSegment
+import uniffi.buylist_core.StoreSearchStatus as FfiStoreSearchStatus
 import uniffi.buylist_core.computeMonthlyRecurringCostCents as ffiComputeMonthlyRecurringCostCents
 import uniffi.buylist_core.computeOnDepleted as ffiComputeOnDepleted
 import uniffi.buylist_core.computeOnMarkBought as ffiComputeOnMarkBought
 import uniffi.buylist_core.detectStoreName as ffiDetectStoreName
 import uniffi.buylist_core.extractAllUrlsFromText as ffiExtractAllUrlsFromText
 import uniffi.buylist_core.extractUrlFromSharedText as ffiExtractUrlFromSharedText
+import uniffi.buylist_core.fetchProductDetails as ffiFetchProductDetails
 import uniffi.buylist_core.fetchProductPreview as ffiFetchProductPreview
 import uniffi.buylist_core.isRecurringDue as ffiIsRecurringDue
 import uniffi.buylist_core.normalizeProductUrl as ffiNormalizeProductUrl
 import uniffi.buylist_core.parseProductHtml as ffiParseProductHtml
+import uniffi.buylist_core.searchProductsMultiStore as ffiSearchProductsMultiStore
 import uniffi.buylist_core.simulateBudget as ffiSimulateBudget
 
 data class RecurrenceTransitionResult(
@@ -74,6 +90,21 @@ interface CoreBridge {
 
     fun computeMonthlyRecurringCostCents(items: List<BuyItem>): Long =
         fallbackComputeMonthlyRecurringCostCents(items)
+
+    suspend fun searchProductsMultiStore(
+        query: String,
+        segment: SearchSegment = SearchSegment.ALL,
+        maxPerStore: Int = 8,
+    ): Result<MultiStoreSearchResult> = Result.success(
+        MultiStoreSearchResult(
+            query = query,
+            hits = emptyList(),
+            storeStatuses = emptyList(),
+        ),
+    )
+
+    suspend fun fetchProductDetails(url: String): Result<ProductDetails> =
+        Result.failure(UnsupportedOperationException("Not implemented"))
 }
 
 class UniFfiCoreBridge(
@@ -241,6 +272,27 @@ class UniFfiCoreBridge(
         }
         return ffiComputeMonthlyRecurringCostCents(inputs)
     }
+
+    override suspend fun searchProductsMultiStore(
+        query: String,
+        segment: SearchSegment,
+        maxPerStore: Int,
+    ): Result<MultiStoreSearchResult> = withContext(ioDispatcher) {
+        runCatching {
+            ffiSearchProductsMultiStore(
+                query = query,
+                segment = segment.toFfi(),
+                maxPerStore = maxPerStore.coerceIn(1, 16).toUInt(),
+            ).toModel()
+        }
+    }
+
+    override suspend fun fetchProductDetails(url: String): Result<ProductDetails> =
+        withContext(ioDispatcher) {
+            runCatching {
+                ffiFetchProductDetails(url = url).toModel()
+            }
+        }
 }
 
 internal fun BudgetStrategy.toFfi(): FfiBudgetStrategy = when (this) {
@@ -365,6 +417,78 @@ internal fun FfiRecurrenceTransition.toModel(): RecurrenceTransitionResult =
         nextStatus = nextStatus.toModel(),
         lastBoughtAtMs = lastBoughtAtMs,
         nextDueAtMs = nextDueAtMs,
+    )
+
+internal fun SearchSegment.toFfi(): FfiSearchSegment = when (this) {
+    SearchSegment.ALL -> FfiSearchSegment.ALL
+    SearchSegment.FASHION_SPORTS -> FfiSearchSegment.FASHION_SPORTS
+    SearchSegment.TECH_HOME -> FfiSearchSegment.TECH_HOME
+    SearchSegment.HEALTH_GROCERY -> FfiSearchSegment.HEALTH_GROCERY
+}
+
+internal fun FfiProductVariantOption.toModel(): ProductVariantOption =
+    ProductVariantOption(
+        group = group,
+        label = label,
+        available = available,
+        priceCents = priceCents,
+        skuUrl = skuUrl,
+    )
+
+internal fun FfiProductSpec.toModel(): ProductSpec =
+    ProductSpec(
+        key = key,
+        value = value,
+    )
+
+internal fun FfiSearchProductHit.toModel(): SearchProductHit =
+    SearchProductHit(
+        id = id,
+        title = title,
+        url = url,
+        storeName = storeName,
+        storeKey = storeKey,
+        brand = brand,
+        imageUrl = imageUrl,
+        priceCents = priceCents,
+        listPriceCents = listPriceCents,
+        currency = currency,
+        installmentsText = installmentsText,
+        rating = rating,
+        reviewCount = reviewCount?.toInt(),
+        availableSizes = availableSizes,
+        materialSummary = materialSummary,
+        variants = variants.map { it.toModel() },
+        specs = specs.map { it.toModel() },
+        categoryHint = categoryHint,
+        needsDetailFetch = needsDetailFetch,
+    )
+
+internal fun FfiStoreSearchStatus.toModel(): StoreSearchStatus =
+    StoreSearchStatus(
+        storeName = storeName,
+        storeKey = storeKey,
+        hitCount = hitCount.toInt(),
+        ok = ok,
+        errorHint = errorHint,
+    )
+
+internal fun FfiMultiStoreSearchResponse.toModel(): MultiStoreSearchResult =
+    MultiStoreSearchResult(
+        query = query,
+        hits = hits.map { it.toModel() },
+        storeStatuses = storeStatuses.map { it.toModel() },
+    )
+
+internal fun FfiProductDetailsResult.toModel(): ProductDetails =
+    ProductDetails(
+        url = url,
+        brand = brand,
+        materialSummary = materialSummary,
+        availableSizes = availableSizes,
+        variants = variants.map { it.toModel() },
+        specs = specs.map { it.toModel() },
+        descriptionSnippet = descriptionSnippet,
     )
 
 internal fun needsWebViewFallback(preview: LinkPreviewResult): Boolean =

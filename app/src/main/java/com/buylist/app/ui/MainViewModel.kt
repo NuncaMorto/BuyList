@@ -20,24 +20,33 @@ import com.buylist.app.model.BuyItemDraft
 import com.buylist.app.model.Category
 import com.buylist.app.model.ItemKind
 import com.buylist.app.model.PriceSnapshot
+import com.buylist.app.model.ProductDetails
 import com.buylist.app.model.QueueSortMode
 import com.buylist.app.model.RecurrenceMode
+import com.buylist.app.model.SearchProductHit
+import com.buylist.app.model.SearchSegment
+import com.buylist.app.model.SearchSortMode
+import com.buylist.app.model.formatSearchItemNotes
 import com.buylist.app.ui.state.AddEditSheetState
 import com.buylist.app.ui.state.AppTab
 import com.buylist.app.ui.state.BatchImportSheetState
 import com.buylist.app.ui.state.CurrencyTotal
 import com.buylist.app.ui.state.KindBreakdown
 import com.buylist.app.ui.state.MainUiState
+import com.buylist.app.ui.state.ProductSearchDetailState
+import com.buylist.app.ui.state.ProductSearchState
 import com.buylist.app.ui.state.QueueFinancialSummary
 import com.buylist.app.ui.state.StockSubTab
 import com.buylist.app.ui.state.UiEffect
 import com.buylist.app.ui.util.formatPriceInputFromCents
 import com.buylist.app.ui.util.parsePriceInputToCents
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -63,6 +72,7 @@ private data class FilterAndUiControls(
     val batchImportState: BatchImportSheetState? = null,
     val priceRefreshProgress: BatchPriceRefreshProgress = BatchPriceRefreshProgress(),
     val isAutoChecking: Boolean = false,
+    val productSearch: ProductSearchState = ProductSearchState(),
 )
 
 class MainViewModel(
@@ -82,6 +92,9 @@ class MainViewModel(
     private var previewDebounceJob: Job? = null
     private var previewFetchJob: Job? = null
     private var autoCheckJob: Job? = null
+    private var searchJob: Job? = null
+    private var detailFetchJob: Job? = null
+    private val detailsCache = mutableMapOf<String, ProductDetails>()
     private var lastAutoFetchedUrl: String? = null
     private var lastAutoCheckEpochMs: Long = 0L
 
@@ -171,6 +184,9 @@ class MainViewModel(
         val allRecurring = (repo.queue.filter { it.kind == ItemKind.RECURRING } + repo.boughtRecurring)
             .distinctBy { it.id }
         val monthlyRecurringCostCents = repository.computeMonthlyRecurringCostCents(allRecurring)
+        val queuedNormalizedUrls = repo.queue
+            .mapNotNull { item -> normalizeComparableUrl(item.url).takeIf { it.isNotEmpty() } }
+            .toSet()
 
         MainUiState(
             activeTab = ui.activeTab,
@@ -196,6 +212,8 @@ class MainViewModel(
             isAutoChecking = ui.isAutoChecking,
             batchImportState = ui.batchImportState,
             sheetState = ui.sheetState,
+            productSearch = ui.productSearch,
+            queuedNormalizedUrls = queuedNormalizedUrls,
             colorSchemeMode = prefs.colorSchemeMode,
             hideQueueTotal = prefs.hideQueueTotal,
             storeDisplayMode = prefs.storeDisplayMode,
@@ -272,6 +290,372 @@ class MainViewModel(
 
     fun selectSortMode(mode: QueueSortMode) {
         controls.update { it.copy(sortMode = mode) }
+    }
+
+    fun updateProductSearchQuery(query: String) {
+        updateProductSearch { current ->
+            current.copy(
+                query = query,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun selectProductSearchSegment(segment: SearchSegment) {
+        val current = controls.value.productSearch
+        if (current.segment == segment) return
+        updateProductSearch { it.copy(segment = segment, errorMessage = null) }
+        val rerunQuery = current.query.trim().ifEmpty { current.lastSearchedQuery.trim() }
+        if (rerunQuery.isNotEmpty()) {
+            executeProductSearch(queryOverride = rerunQuery)
+        }
+    }
+
+    fun executeProductSearch(queryOverride: String? = null) {
+        val current = controls.value.productSearch
+        val cleanedQuery = (queryOverride ?: current.query).trim()
+        if (cleanedQuery.isEmpty()) {
+            updateProductSearch {
+                it.copy(
+                    errorMessage = "Digite o nome de um produto para pesquisar.",
+                    isSearching = false,
+                )
+            }
+            return
+        }
+
+        val segment = current.segment
+        val updatedRecent = buildList {
+            add(cleanedQuery)
+            for (existing in current.recentQueries) {
+                if (size >= MAX_RECENT_SEARCH_QUERIES) break
+                if (!existing.equals(cleanedQuery, ignoreCase = true)) {
+                    add(existing)
+                }
+            }
+        }
+
+        searchJob?.cancel()
+        updateProductSearch { state ->
+            state.copy(
+                query = cleanedQuery,
+                isSearching = true,
+                errorMessage = null,
+                selectedStoreFilter = null,
+                selectedSizeFilter = null,
+                recentQueries = updatedRecent,
+            )
+        }
+
+        searchJob = viewModelScope.launch {
+            val result = try {
+                repository.searchProductsMultiStore(
+                    query = cleanedQuery,
+                    segment = segment,
+                    maxPerStore = DEFAULT_SEARCH_MAX_PER_STORE,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Result.failure(e)
+            }
+            kotlin.coroutines.coroutineContext.ensureActive()
+
+            result.onSuccess { response ->
+                val enrichedHits = response.hits.map { hit ->
+                    val cached = detailsCache[normalizeComparableUrl(hit.url)]
+                    if (cached != null) hit.mergedWith(cached) else hit
+                }
+                updateProductSearch { state ->
+                    state.copy(
+                        lastSearchedQuery = response.query.ifBlank { cleanedQuery },
+                        isSearching = false,
+                        errorMessage = null,
+                        hits = enrichedHits,
+                        storeStatuses = response.storeStatuses,
+                    )
+                }
+            }.onFailure { err ->
+                updateProductSearch { state ->
+                    state.copy(
+                        lastSearchedQuery = cleanedQuery,
+                        isSearching = false,
+                        hits = emptyList(),
+                        storeStatuses = emptyList(),
+                        errorMessage = err.message?.takeIf { it.isNotBlank() }
+                            ?: "Não foi possível pesquisar nas lojas agora.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearProductSearch() {
+        searchJob?.cancel()
+        detailFetchJob?.cancel()
+        updateProductSearch { state ->
+            state.copy(
+                query = "",
+                lastSearchedQuery = "",
+                isSearching = false,
+                errorMessage = null,
+                hits = emptyList(),
+                storeStatuses = emptyList(),
+                selectedStoreFilter = null,
+                selectedSizeFilter = null,
+                sortMode = SearchSortMode.RELEVANCE,
+                detailSheet = null,
+            )
+        }
+    }
+
+    fun selectSearchStoreFilter(storeName: String?) {
+        updateProductSearch { state ->
+            val next = when {
+                storeName.isNullOrBlank() -> null
+                state.selectedStoreFilter.equals(storeName, ignoreCase = true) -> null
+                else -> storeName
+            }
+            state.copy(selectedStoreFilter = next)
+        }
+    }
+
+    fun selectSearchSizeFilter(size: String?) {
+        updateProductSearch { state ->
+            val nextSize = when {
+                size.isNullOrBlank() -> null
+                state.selectedSizeFilter.equals(size, ignoreCase = true) -> null
+                else -> size
+            }
+            val currentStore = state.selectedStoreFilter
+            val nextStore = if (
+                currentStore != null &&
+                nextSize != null &&
+                state.hits.none {
+                    it.storeName.equals(currentStore, ignoreCase = true) &&
+                        state.matchesSize(it, nextSize)
+                }
+            ) {
+                null
+            } else {
+                currentStore
+            }
+            state.copy(
+                selectedSizeFilter = nextSize,
+                selectedStoreFilter = nextStore,
+            )
+        }
+    }
+
+    fun selectSearchSortMode(mode: SearchSortMode) {
+        updateProductSearch { it.copy(sortMode = mode) }
+    }
+
+    fun clearProductSearchFilters() {
+        updateProductSearch {
+            it.copy(
+                selectedStoreFilter = null,
+                selectedSizeFilter = null,
+                sortMode = SearchSortMode.RELEVANCE,
+            )
+        }
+    }
+
+    fun openSearchProductDetail(hit: SearchProductHit) {
+        detailFetchJob?.cancel()
+        val cacheKey = normalizeComparableUrl(hit.url)
+        val cachedDetails = cacheKey.takeIf { it.isNotEmpty() }?.let { detailsCache[it] }
+        val mergedHit = if (cachedDetails != null) hit.mergedWith(cachedDetails) else hit
+        val shouldFetch = mergedHit.needsDetailFetch && cachedDetails == null && hit.url.isNotBlank()
+        val preferredSize = controls.value.productSearch.selectedSizeFilter
+        val initialVariants = preselectSingleAvailableVariants(
+            hit = mergedHit,
+            existing = emptyMap(),
+            preferredSize = preferredSize,
+        )
+
+        updateProductSearch { state ->
+            state.copy(
+                detailSheet = ProductSearchDetailState(
+                    hit = mergedHit,
+                    isLoadingDetails = shouldFetch,
+                    detailsError = null,
+                    selectedVariants = initialVariants,
+                    selectedKind = ItemKind.NEED,
+                    selectedCategoryId = null,
+                ),
+            )
+        }
+
+        if (!shouldFetch) return
+
+        detailFetchJob = viewModelScope.launch {
+            val result = try {
+                repository.fetchProductDetails(hit.url)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Result.failure(e)
+            }
+            kotlin.coroutines.coroutineContext.ensureActive()
+
+            result.onSuccess { details ->
+                if (cacheKey.isNotEmpty()) {
+                    detailsCache[cacheKey] = details
+                }
+                updateProductSearch { state ->
+                    val updatedHits = state.hits.map { existing ->
+                        if (normalizeComparableUrl(existing.url) == cacheKey) {
+                            existing.mergedWith(details)
+                        } else {
+                            existing
+                        }
+                    }
+                    val currentDetail = state.detailSheet
+                    val updatedDetail = if (
+                        currentDetail != null &&
+                        normalizeComparableUrl(currentDetail.hit.url) == cacheKey
+                    ) {
+                        val enriched = currentDetail.hit.mergedWith(details)
+                        currentDetail.copy(
+                            hit = enriched,
+                            isLoadingDetails = false,
+                            detailsError = null,
+                            selectedVariants = preselectSingleAvailableVariants(
+                                hit = enriched,
+                                existing = currentDetail.selectedVariants,
+                                preferredSize = state.selectedSizeFilter,
+                            ),
+                        )
+                    } else {
+                        currentDetail
+                    }
+                    state.copy(
+                        hits = updatedHits,
+                        detailSheet = updatedDetail,
+                    )
+                }
+            }.onFailure { err ->
+                updateProductSearch { state ->
+                    val currentDetail = state.detailSheet
+                    if (
+                        currentDetail != null &&
+                        normalizeComparableUrl(currentDetail.hit.url) == cacheKey
+                    ) {
+                        state.copy(
+                            detailSheet = currentDetail.copy(
+                                isLoadingDetails = false,
+                                detailsError = err.message?.takeIf { it.isNotBlank() }
+                                    ?: "Não foi possível carregar mais detalhes.",
+                            ),
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissSearchProductDetail() {
+        detailFetchJob?.cancel()
+        updateProductSearch { it.copy(detailSheet = null) }
+    }
+
+    fun selectDetailVariant(group: String, label: String) {
+        updateProductSearch { state ->
+            val detail = state.detailSheet ?: return@updateProductSearch state
+            val next = detail.selectedVariants.toMutableMap()
+            if (next[group] == label) {
+                next.remove(group)
+            } else {
+                next[group] = label
+            }
+            state.copy(detailSheet = detail.copy(selectedVariants = next))
+        }
+    }
+
+    fun selectDetailKind(kind: ItemKind) {
+        updateProductSearch { state ->
+            val detail = state.detailSheet ?: return@updateProductSearch state
+            state.copy(detailSheet = detail.copy(selectedKind = kind))
+        }
+    }
+
+    fun selectDetailCategory(categoryId: Long?) {
+        updateProductSearch { state ->
+            val detail = state.detailSheet ?: return@updateProductSearch state
+            state.copy(detailSheet = detail.copy(selectedCategoryId = categoryId))
+        }
+    }
+
+    fun quickAddSearchHit(hit: SearchProductHit) {
+        val notes = formatSearchItemNotes(
+            selectedVariants = emptyMap(),
+            material = hit.materialSummary,
+            specs = hit.specs,
+        )
+        val draft = BuyItemDraft(
+            title = hit.title,
+            url = hit.url,
+            storeName = hit.storeName,
+            imageUrl = hit.imageUrl,
+            priceCents = hit.priceCents,
+            currency = hit.currency.ifBlank { "BRL" },
+            kind = ItemKind.NEED,
+            notes = notes,
+        )
+        viewModelScope.launch {
+            runCatching {
+                repository.saveItem(draft)
+            }.onSuccess {
+                emitSnackbar("\"${hit.title}\" adicionado à fila!")
+            }.onFailure {
+                emitSnackbar("Não foi possível adicionar o item.")
+            }
+        }
+    }
+
+    fun addSelectedSearchProductToQueue() {
+        val detail = controls.value.productSearch.detailSheet ?: return
+        val resolved = resolveDraftFromSearchDetail(detail)
+        viewModelScope.launch {
+            runCatching {
+                repository.saveItem(resolved)
+            }.onSuccess {
+                detailFetchJob?.cancel()
+                updateProductSearch { it.copy(detailSheet = null) }
+                emitSnackbar("\"${resolved.title}\" adicionado à fila!")
+            }.onFailure {
+                emitSnackbar("Não foi possível adicionar o item.")
+            }
+        }
+    }
+
+    fun openAddEditFromSearchDetail() {
+        val detail = controls.value.productSearch.detailSheet ?: return
+        val resolved = resolveDraftFromSearchDetail(detail)
+        detailFetchJob?.cancel()
+        previewDebounceJob?.cancel()
+        previewFetchJob?.cancel()
+        lastAutoFetchedUrl = resolved.url.trim().takeIf { it.isNotEmpty() }
+        controls.update { state ->
+            state.copy(
+                productSearch = state.productSearch.copy(detailSheet = null),
+                sheetState = AddEditSheetState(
+                    url = resolved.url,
+                    title = resolved.title,
+                    storeName = resolved.storeName,
+                    imageUrl = resolved.imageUrl,
+                    priceInput = formatPriceInputFromCents(resolved.priceCents),
+                    currency = resolved.currency.ifBlank { "BRL" },
+                    kind = resolved.kind,
+                    categoryId = resolved.categoryId,
+                    recurrenceMode = resolved.recurrenceMode,
+                    notes = resolved.notes.orEmpty(),
+                ),
+            )
+        }
     }
 
     fun setMonthlyBudgetCents(cents: Long?) {
@@ -1044,6 +1428,80 @@ class MainViewModel(
         }
     }
 
+    private fun updateProductSearch(transform: (ProductSearchState) -> ProductSearchState) {
+        controls.update { state ->
+            state.copy(productSearch = transform(state.productSearch))
+        }
+    }
+
+    private fun preselectSingleAvailableVariants(
+        hit: SearchProductHit,
+        existing: Map<String, String>,
+        preferredSize: String? = null,
+    ): Map<String, String> {
+        if (hit.variants.isEmpty()) return existing
+        val result = existing.toMutableMap()
+        val grouped = hit.variants.groupBy { it.group }
+        val normalizedPreferredSize = preferredSize?.trim()?.takeIf { it.isNotEmpty() }
+        for ((group, options) in grouped) {
+            if (result.containsKey(group)) continue
+            val available = options.filter { it.available }
+            val isSizeGroup = group.contains("tam", ignoreCase = true) ||
+                group.equals("size", ignoreCase = true) ||
+                group.contains("numera", ignoreCase = true)
+            if (isSizeGroup && normalizedPreferredSize != null) {
+                val matching = available.firstOrNull {
+                    it.label.trim().equals(normalizedPreferredSize, ignoreCase = true)
+                }
+                if (matching != null) {
+                    result[group] = matching.label
+                    continue
+                }
+            }
+            if (available.size == 1) {
+                result[group] = available.first().label
+            }
+        }
+        return result
+    }
+
+    private fun resolveDraftFromSearchDetail(detail: ProductSearchDetailState): BuyItemDraft {
+        val selectedOptions = detail.selectedVariants.entries.mapNotNull { (group, label) ->
+            detail.hit.variants.firstOrNull { variant ->
+                variant.group.equals(group, ignoreCase = true) &&
+                    variant.label.equals(label, ignoreCase = true)
+            }
+        }
+        val resolvedUrl = selectedOptions
+            .firstNotNullOfOrNull { it.skuUrl?.trim()?.takeIf { url -> url.isNotEmpty() } }
+            ?: detail.hit.url
+        val resolvedPriceCents = selectedOptions
+            .firstNotNullOfOrNull { it.priceCents?.takeIf { price -> price > 0L } }
+            ?: detail.hit.priceCents
+        val notes = formatSearchItemNotes(
+            selectedVariants = detail.selectedVariants,
+            material = detail.hit.materialSummary,
+            specs = detail.hit.specs,
+        )
+        val recurrenceMode = if (detail.selectedKind == ItemKind.RECURRING) {
+            RecurrenceMode.ON_DEPLETION
+        } else {
+            RecurrenceMode.NONE
+        }
+        return BuyItemDraft(
+            title = detail.hit.title,
+            url = resolvedUrl,
+            storeName = detail.hit.storeName,
+            imageUrl = detail.hit.imageUrl,
+            priceCents = resolvedPriceCents,
+            currency = detail.hit.currency.ifBlank { "BRL" },
+            kind = detail.selectedKind,
+            categoryId = detail.selectedCategoryId,
+            recurrenceMode = recurrenceMode,
+            notes = notes,
+        )
+    }
+
     private fun emitSnackbar(
         message: String,
         actionLabel: String? = null,
@@ -1145,7 +1603,15 @@ class MainViewModel(
     companion object {
         private const val PREVIEW_DEBOUNCE_MS = 450L
         private const val AUTO_CHECK_MIN_COOLDOWN_MS = 5 * 60_000L
+        private const val MAX_RECENT_SEARCH_QUERIES = 8
+        private const val DEFAULT_SEARCH_MAX_PER_STORE = 8
         private val HTTP_URL_IN_TEXT_REGEX = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+
+        internal fun normalizeComparableUrl(url: String): String =
+            url.trim()
+                .substringBefore('#')
+                .lowercase(Locale.ROOT)
+                .trimEnd('/')
 
         fun factory(
             repository: BuyListRepository,

@@ -9,7 +9,10 @@ import com.buylist.app.model.BuyItem
 import com.buylist.app.model.BuyItemDraft
 import com.buylist.app.model.Category
 import com.buylist.app.model.LinkPreviewResult
+import com.buylist.app.model.MultiStoreSearchResult
 import com.buylist.app.model.PriceSnapshot
+import com.buylist.app.model.ProductDetails
+import com.buylist.app.model.SearchSegment
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -63,4 +66,19 @@ interface BuyListRepository {
 
     suspend fun exportBackupJson(nowEpochMs: Long = System.currentTimeMillis()): String = "{}"
     suspend fun importBackupJson(rawJson: String): Result<Int> = Result.success(0)
+
+    suspend fun searchProductsMultiStore(
+        query: String,
+        segment: SearchSegment = SearchSegment.ALL,
+        maxPerStore: Int = 8,
+    ): Result<MultiStoreSearchResult> = Result.success(
+        MultiStoreSearchResult(
+            query = query,
+            hits = emptyList(),
+            storeStatuses = emptyList(),
+        ),
+    )
+
+    suspend fun fetchProductDetails(url: String): Result<ProductDetails> =
+        Result.failure(UnsupportedOperationException("Not implemented"))
 }

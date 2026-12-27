@@ -123,6 +123,132 @@ pub fn detect_store(raw_url: &str) -> StoreInfo {
         };
     }
 
+    if host_matches(&host, "underarmour.com.br") {
+        return StoreInfo {
+            name: "Under Armour".to_string(),
+            key: "under_armour".to_string(),
+        };
+    }
+
+    if host_matches(&host, "olympikus.com.br") {
+        return StoreInfo {
+            name: "Olympikus".to_string(),
+            key: "olympikus".to_string(),
+        };
+    }
+
+    if host_matches(&host, "mizuno.com.br") {
+        return StoreInfo {
+            name: "Mizuno".to_string(),
+            key: "mizuno".to_string(),
+        };
+    }
+
+    if host_matches(&host, "tf.com.br") {
+        return StoreInfo {
+            name: "Track&Field".to_string(),
+            key: "track_field".to_string(),
+        };
+    }
+
+    if host_matches(&host, "hering.com.br") {
+        return StoreInfo {
+            name: "Hering".to_string(),
+            key: "hering".to_string(),
+        };
+    }
+
+    if host_matches(&host, "usereserva.com") {
+        return StoreInfo {
+            name: "Reserva".to_string(),
+            key: "reserva".to_string(),
+        };
+    }
+
+    if host_matches(&host, "fastshop.com.br") {
+        return StoreInfo {
+            name: "Fast Shop".to_string(),
+            key: "fast_shop".to_string(),
+        };
+    }
+
+    if host_matches(&host, "shop.samsung.com") {
+        return StoreInfo {
+            name: "Samsung Brasil".to_string(),
+            key: "samsung".to_string(),
+        };
+    }
+
+    if host_matches(&host, "electrolux.com.br") {
+        return StoreInfo {
+            name: "Electrolux".to_string(),
+            key: "electrolux".to_string(),
+        };
+    }
+
+    if host_matches(&host, "drogariasaopaulo.com.br") {
+        return StoreInfo {
+            name: "Drogaria São Paulo".to_string(),
+            key: "drogaria_sp".to_string(),
+        };
+    }
+
+    if host_matches(&host, "paguemenos.com.br") {
+        return StoreInfo {
+            name: "Pague Menos".to_string(),
+            key: "pague_menos".to_string(),
+        };
+    }
+
+    if host_matches(&host, "magazineluiza.com.br") {
+        return StoreInfo {
+            name: "Magazine Luiza".to_string(),
+            key: "magazineluiza".to_string(),
+        };
+    }
+
+    if host_matches(&host, "netshoes.com.br") {
+        return StoreInfo {
+            name: "Netshoes".to_string(),
+            key: "netshoes".to_string(),
+        };
+    }
+
+    if host_matches(&host, "centauro.com.br") {
+        return StoreInfo {
+            name: "Centauro".to_string(),
+            key: "centauro".to_string(),
+        };
+    }
+
+    if host_matches(&host, "kabum.com.br") {
+        return StoreInfo {
+            name: "KaBuM!".to_string(),
+            key: "kabum".to_string(),
+        };
+    }
+
+    if host_matches(&host, "casasbahia.com.br") {
+        return StoreInfo {
+            name: "Casas Bahia".to_string(),
+            key: "casas_bahia".to_string(),
+        };
+    }
+
+    if host_matches(&host, "buscape.com.br") {
+        return StoreInfo {
+            name: "Buscapé".to_string(),
+            key: "buscape".to_string(),
+        };
+    }
+
+    if host_matches(&host, "decathlon.com.br") {
+        return StoreInfo {
+            name: "Decathlon".to_string(),
+            key: "decathlon".to_string(),
+        };
+    }
+
     let cleaned = host
         .strip_prefix("www.")
         .or_else(|| host.strip_prefix("m."))

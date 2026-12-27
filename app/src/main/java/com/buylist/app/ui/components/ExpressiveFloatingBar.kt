@@ -79,7 +79,7 @@ fun ExpressiveFloatingBar(
                 ),
             )
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 12.dp, vertical = 14.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(
@@ -91,7 +91,7 @@ fun ExpressiveFloatingBar(
                 button = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         HorizontalFloatingToolbar(
                             expanded = toolbarExpanded,
@@ -110,6 +110,19 @@ fun ExpressiveFloatingBar(
                                         if (activeTab != AppTab.QUEUE) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onSelectTab(AppTab.QUEUE)
+                                        }
+                                    },
+                                )
+                                FloatingNavDestination(
+                                    label = "Pesquisar",
+                                    icon = BuyListIcons.Search,
+                                    count = 0,
+                                    selected = activeTab == AppTab.SEARCH,
+                                    onClick = {
+                                        fabMenuExpanded = false
+                                        if (activeTab != AppTab.SEARCH) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectTab(AppTab.SEARCH)
                                         }
                                     },
                                 )
@@ -245,9 +258,9 @@ private fun FloatingNavDestination(
                 role = Role.Tab,
                 onClick = onClick,
             )
-            .padding(horizontal = if (selected) 14.dp else 12.dp),
+            .padding(horizontal = if (selected) 11.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Icon(
             imageVector = icon,
@@ -262,10 +275,11 @@ private fun FloatingNavDestination(
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = contentColor,
                 maxLines = 1,
+                softWrap = false,
             )
         }
         if (count > 0) {

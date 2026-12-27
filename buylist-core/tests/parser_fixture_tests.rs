@@ -15,8 +15,8 @@ fn parses_jsonld_graph_aggregate_offer_and_relative_image() {
     let preview =
         parse_product_html("https://www.kabum.com.br/produto/123".to_string(), html).unwrap();
 
-    assert_eq!(preview.store_name, "kabum.com.br");
-    assert_eq!(preview.store_key, "generic");
+    assert_eq!(preview.store_name, "KaBuM!");
+    assert_eq!(preview.store_key, "kabum");
     assert_eq!(
         preview.title.as_deref(),
         Some("Cafeteira Expresso & Cappuccino 15 Bar")

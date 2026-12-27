@@ -43,7 +43,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.SubcomposeAsyncImageContent
 import com.buylist.app.data.preferences.StoreDisplayMode
 import com.buylist.app.model.BuyItem
 import com.buylist.app.model.Category
@@ -571,8 +572,24 @@ fun ProductThumbnail(
     size: Dp,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 16.dp,
-    backgroundColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    backgroundColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
 ) {
+    val placeholder: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(backgroundColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = BuyListIcons.ShoppingBag,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                modifier = Modifier.size(size * 0.42f),
+            )
+        }
+    }
+
     Box(
         modifier = modifier
             .size(size)
@@ -580,18 +597,17 @@ fun ProductThumbnail(
             .background(backgroundColor),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = BuyListIcons.ShoppingBag,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
-            modifier = Modifier.size(size * 0.42f),
-        )
-        if (!imageUrl.isNullOrBlank()) {
-            AsyncImage(
+        if (imageUrl.isNullOrBlank()) {
+            placeholder()
+        } else {
+            SubcomposeAsyncImage(
                 model = imageUrl,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
+                loading = { placeholder() },
+                error = { placeholder() },
+                success = { SubcomposeAsyncImageContent() },
             )
         }
     }

@@ -738,6 +738,23 @@ fun storeBrandColor(storeName: String, darkTheme: Boolean): Color? {
         "kabum" in normalized -> Color(0xFFFF6500)
         "magalu" in normalized || "magazine" in normalized -> if (darkTheme) Color(0xFF38BDF8) else Color(0xFF0086FF)
         "shein" in normalized -> if (darkTheme) Color(0xFFE5E7EB) else Color(0xFF27272A)
+        "under armour" in normalized || "underarmour" in normalized -> if (darkTheme) Color(0xFFE5E7EB) else Color(0xFF1D1D1D)
+        "olympikus" in normalized -> if (darkTheme) Color(0xFF60A5FA) else Color(0xFF003DA5)
+        "mizuno" in normalized -> if (darkTheme) Color(0xFF60A5FA) else Color(0xFF002D72)
+        "track&field" in normalized || "track & field" in normalized || "track and field" in normalized ->
+            if (darkTheme) Color(0xFFCBD5E1) else Color(0xFF111827)
+        "hering" in normalized -> if (darkTheme) Color(0xFF60A5FA) else Color(0xFF004B8D)
+        "reserva" in normalized -> Color(0xFFC8102E)
+        "fast shop" in normalized || "fastshop" in normalized -> Color(0xFFE30613)
+        "samsung" in normalized -> if (darkTheme) Color(0xFF60A5FA) else Color(0xFF1428A0)
+        "electrolux" in normalized -> if (darkTheme) Color(0xFF60A5FA) else Color(0xFF011E41)
+        "drogaria são paulo" in normalized || "drogaria sao paulo" in normalized -> Color(0xFF00A651)
+        "pague menos" in normalized || "paguemenos" in normalized -> if (darkTheme) Color(0xFF60A5FA) else Color(0xFF005CA9)
+        "netshoes" in normalized -> if (darkTheme) Color(0xFFA78BFA) else Color(0xFF5C2D91)
+        "centauro" in normalized -> Color(0xFFE31837)
+        "casas bahia" in normalized || "casasbahia" in normalized -> if (darkTheme) Color(0xFF60A5FA) else Color(0xFF0033C6)
+        "decathlon" in normalized -> if (darkTheme) Color(0xFF38BDF8) else Color(0xFF0082C3)
+        "buscapé" in normalized || "buscape" in normalized -> Color(0xFFFFB800)
         else -> {
             val palette = if (darkTheme) {
                 listOf(

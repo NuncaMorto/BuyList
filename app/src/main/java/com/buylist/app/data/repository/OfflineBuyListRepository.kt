@@ -21,7 +21,10 @@ import com.buylist.app.model.Category
 import com.buylist.app.model.ItemKind
 import com.buylist.app.model.ItemStatus
 import com.buylist.app.model.LinkPreviewResult
+import com.buylist.app.model.MultiStoreSearchResult
 import com.buylist.app.model.PriceSnapshot
+import com.buylist.app.model.ProductDetails
+import com.buylist.app.model.SearchSegment
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -653,4 +656,17 @@ class OfflineBuyListRepository(
             }
         }
     }
+
+    override suspend fun searchProductsMultiStore(
+        query: String,
+        segment: SearchSegment,
+        maxPerStore: Int,
+    ): Result<MultiStoreSearchResult> = coreBridge.searchProductsMultiStore(
+        query = query,
+        segment = segment,
+        maxPerStore = maxPerStore,
+    )
+
+    override suspend fun fetchProductDetails(url: String): Result<ProductDetails> =
+        coreBridge.fetchProductDetails(url)
 }

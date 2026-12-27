@@ -14,9 +14,15 @@ import com.buylist.app.model.ItemKind
 import com.buylist.app.model.PriceSnapshot
 import com.buylist.app.model.QueueSortMode
 import com.buylist.app.model.RecurrenceMode
+import com.buylist.app.model.SearchProductHit
+import com.buylist.app.model.SearchSegment
+import com.buylist.app.model.SearchSortMode
+import com.buylist.app.model.StoreSearchStatus
+import java.util.Locale
 
 enum class AppTab {
     QUEUE,
+    SEARCH,
     STOCK_AND_HISTORY,
     SETTINGS,
 }
@@ -82,6 +88,128 @@ data class BatchImportSheetState(
 )
 
 @Immutable
+data class ProductSearchDetailState(
+    val hit: SearchProductHit,
+    val isLoadingDetails: Boolean = false,
+    val detailsError: String? = null,
+    val selectedVariants: Map<String, String> = emptyMap(),
+    val selectedKind: ItemKind = ItemKind.NEED,
+    val selectedCategoryId: Long? = null,
+)
+
+@Immutable
+data class ProductSearchState(
+    val query: String = "",
+    val lastSearchedQuery: String = "",
+    val segment: SearchSegment = SearchSegment.ALL,
+    val isSearching: Boolean = false,
+    val errorMessage: String? = null,
+    val hits: List<SearchProductHit> = emptyList(),
+    val storeStatuses: List<StoreSearchStatus> = emptyList(),
+    val selectedStoreFilter: String? = null,
+    val selectedSizeFilter: String? = null,
+    val sortMode: SearchSortMode = SearchSortMode.RELEVANCE,
+    val recentQueries: List<String> = emptyList(),
+    val detailSheet: ProductSearchDetailState? = null,
+) {
+    val storeFilterCounts: List<Pair<String, Int>>
+        get() {
+            val sizeFilter = selectedSizeFilter?.trim()?.takeIf { it.isNotEmpty() }
+            return hits
+                .filter { it.storeName.isNotBlank() && matchesSize(it, sizeFilter) }
+                .groupingBy { it.storeName }
+                .eachCount()
+                .entries
+                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase(Locale.ROOT) })
+                .map { it.key to it.value }
+        }
+
+    val availableSizeFilters: List<String>
+        get() {
+            val storeFilter = selectedStoreFilter?.trim()?.takeIf { it.isNotEmpty() }
+            val seen = mutableSetOf<String>()
+            val sizes = mutableListOf<String>()
+            for (hit in hits) {
+                if (storeFilter != null && !hit.storeName.equals(storeFilter, ignoreCase = true)) {
+                    continue
+                }
+                for (rawSize in hit.availableSizes) {
+                    val trimmed = rawSize.trim()
+                    if (trimmed.isEmpty()) continue
+                    if (seen.add(trimmed.lowercase(Locale.ROOT))) {
+                        sizes.add(trimmed)
+                    }
+                }
+            }
+            return sizes.sortedWith(SIZE_COMPARATOR)
+        }
+
+    val filteredHits: List<SearchProductHit>
+        get() {
+            val storeFilter = selectedStoreFilter?.trim()?.takeIf { it.isNotEmpty() }
+            val sizeFilter = selectedSizeFilter?.trim()?.takeIf { it.isNotEmpty() }
+            val filtered = hits.filter { hit ->
+                val storeOk = storeFilter == null || hit.storeName.equals(storeFilter, ignoreCase = true)
+                val sizeOk = matchesSize(hit, sizeFilter)
+                storeOk && sizeOk
+            }
+            return when (sortMode) {
+                SearchSortMode.RELEVANCE -> filtered
+                SearchSortMode.PRICE_ASC -> filtered.sortedWith(
+                    compareBy<SearchProductHit> { it.priceCents ?: Long.MAX_VALUE },
+                )
+                SearchSortMode.PRICE_DESC -> filtered.sortedWith(
+                    compareByDescending<SearchProductHit> { it.priceCents ?: Long.MIN_VALUE },
+                )
+            }
+        }
+
+    fun matchesSize(hit: SearchProductHit, sizeFilter: String?): Boolean {
+        val target = sizeFilter?.trim()?.takeIf { it.isNotEmpty() } ?: return true
+        return hit.availableSizes.any { it.trim().equals(target, ignoreCase = true) } ||
+            hit.variants.any {
+                it.available &&
+                    it.group.contains("tam", ignoreCase = true) &&
+                    it.label.trim().equals(target, ignoreCase = true)
+            }
+    }
+
+    val successfulStoreCount: Int
+        get() = if (storeStatuses.isNotEmpty()) {
+            storeStatuses.count { it.ok && it.hitCount > 0 }
+        } else {
+            hits.mapNotNull { it.storeName.takeIf { name -> name.isNotBlank() } }.distinct().size
+        }
+
+    val failedStoreNames: List<String>
+        get() = storeStatuses.filter { !it.ok }.map { it.storeName }
+
+    companion object {
+        private val APPAREL_SIZE_ORDER = listOf(
+            "PP", "XS", "P", "S", "M", "G", "L", "GG", "XL", "XG", "XGG", "XXL", "XXG", "EG", "EGG", "3XL",
+        ).withIndex().associate { (idx, label) -> label to idx }
+
+        private val SIZE_COMPARATOR = Comparator<String> { a, b ->
+            val aUpper = a.trim().uppercase(Locale.ROOT)
+            val bUpper = b.trim().uppercase(Locale.ROOT)
+            val aApparel = APPAREL_SIZE_ORDER[aUpper]
+            val bApparel = APPAREL_SIZE_ORDER[bUpper]
+            val aNum = aUpper.replace(',', '.').toDoubleOrNull()
+            val bNum = bUpper.replace(',', '.').toDoubleOrNull()
+            when {
+                aApparel != null && bApparel != null -> aApparel.compareTo(bApparel)
+                aApparel != null -> -1
+                bApparel != null -> 1
+                aNum != null && bNum != null -> aNum.compareTo(bNum)
+                aNum != null -> -1
+                bNum != null -> 1
+                else -> aUpper.compareTo(bUpper)
+            }
+        }
+    }
+}
+
+@Immutable
 data class MainUiState(
     val activeTab: AppTab = AppTab.QUEUE,
     val stockSubTab: StockSubTab = StockSubTab.IN_STOCK,
@@ -106,6 +234,8 @@ data class MainUiState(
     val isAutoChecking: Boolean = false,
     val batchImportState: BatchImportSheetState? = null,
     val sheetState: AddEditSheetState? = null,
+    val productSearch: ProductSearchState = ProductSearchState(),
+    val queuedNormalizedUrls: Set<String> = emptySet(),
     val colorSchemeMode: ColorSchemeMode = ColorSchemeMode.STATIC_EMERALD,
     val hideQueueTotal: Boolean = false,
     val storeDisplayMode: StoreDisplayMode = StoreDisplayMode.BADGE,

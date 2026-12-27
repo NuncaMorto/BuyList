@@ -133,12 +133,97 @@ fn detects_all_12_priority_stores_and_generic_fallback() {
         ),
         (
             "https://www.kabum.com.br/produto/999",
-            "kabum.com.br",
-            "generic",
+            "KaBuM!",
+            "kabum",
         ),
         (
             "https://m.magazineluiza.com.br/p/123",
-            "magazineluiza.com.br",
+            "Magazine Luiza",
+            "magazineluiza",
+        ),
+        (
+            "https://www.underarmour.com.br/short/p",
+            "Under Armour",
+            "under_armour",
+        ),
+        (
+            "https://www.olympikus.com.br/tenis/p",
+            "Olympikus",
+            "olympikus",
+        ),
+        (
+            "https://www.mizuno.com.br/tenis/p",
+            "Mizuno",
+            "mizuno",
+        ),
+        (
+            "https://www.tf.com.br/camiseta/p",
+            "Track&Field",
+            "track_field",
+        ),
+        (
+            "https://www.hering.com.br/camiseta/p",
+            "Hering",
+            "hering",
+        ),
+        (
+            "https://www.usereserva.com/polo/p",
+            "Reserva",
+            "reserva",
+        ),
+        (
+            "https://site.fastshop.com.br/tv/p",
+            "Fast Shop",
+            "fast_shop",
+        ),
+        (
+            "https://shop.samsung.com/br/galaxy/p",
+            "Samsung Brasil",
+            "samsung",
+        ),
+        (
+            "https://loja.electrolux.com.br/geladeira/p",
+            "Electrolux",
+            "electrolux",
+        ),
+        (
+            "https://www.drogariasaopaulo.com.br/creatina/p",
+            "Drogaria São Paulo",
+            "drogaria_sp",
+        ),
+        (
+            "https://www.paguemenos.com.br/vitamina/p",
+            "Pague Menos",
+            "pague_menos",
+        ),
+        (
+            "https://www.netshoes.com.br/tenis/p",
+            "Netshoes",
+            "netshoes",
+        ),
+        (
+            "https://www.centauro.com.br/short/p",
+            "Centauro",
+            "centauro",
+        ),
+        (
+            "https://www.casasbahia.com.br/fogao/p",
+            "Casas Bahia",
+            "casas_bahia",
+        ),
+        (
+            "https://www.buscape.com.br/fone/p",
+            "Buscapé",
+            "buscape",
+        ),
+        (
+            "https://www.decathlon.com.br/mochila/p",
+            "Decathlon",
+            "decathlon",
+        ),
+        (
+            "https://www.lojinhaexemplo.com.br/p/123",
+            "lojinhaexemplo.com.br",
             "generic",
         ),
     ];

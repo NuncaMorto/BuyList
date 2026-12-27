@@ -882,6 +882,28 @@ object BuyListIcons {
         }
     }
 
+    val Star: ImageVector by lazy {
+        roundedIcon("Star") {
+            moveTo(12f, 17.27f)
+            lineTo(16.15f, 19.78f)
+            curveTo(16.91f, 20.24f, 17.84f, 19.56f, 17.64f, 18.7f)
+            lineTo(16.54f, 13.98f)
+            lineTo(20.21f, 10.8f)
+            curveTo(20.88f, 10.22f, 20.52f, 9.12f, 19.64f, 9.05f)
+            lineTo(14.81f, 8.64f)
+            lineTo(12.92f, 4.18f)
+            curveTo(12.58f, 3.37f, 11.42f, 3.37f, 11.08f, 4.18f)
+            lineTo(9.19f, 8.63f)
+            lineTo(4.36f, 9.04f)
+            curveTo(3.48f, 9.11f, 3.12f, 10.21f, 3.79f, 10.79f)
+            lineTo(7.46f, 13.97f)
+            lineTo(6.36f, 18.69f)
+            curveTo(6.16f, 19.55f, 7.09f, 20.23f, 7.85f, 19.77f)
+            lineTo(12f, 17.27f)
+            close()
+        }
+    }
+
     val Settings: ImageVector by lazy {
         roundedIcon("Settings") {
             moveTo(19.14f, 12.94f)

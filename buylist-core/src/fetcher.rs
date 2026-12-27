@@ -32,7 +32,7 @@ static META_CLIENT: OnceLock<Client> = OnceLock::new();
 static LOOPBACK_META_CLIENT: OnceLock<Client> = OnceLock::new();
 
 #[allow(deprecated)]
-fn ensure_rustls_provider() {
+pub(crate) fn ensure_rustls_provider() {
     RUSTLS_INIT.call_once(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
     });

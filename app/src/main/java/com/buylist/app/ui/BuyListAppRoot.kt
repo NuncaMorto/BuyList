@@ -48,8 +48,10 @@ import com.buylist.app.domain.SharedLinkHolder
 import com.buylist.app.ui.components.AddEditItemSheet
 import com.buylist.app.ui.components.BatchImportSheet
 import com.buylist.app.ui.components.ExpressiveFloatingBar
+import com.buylist.app.ui.components.ProductSearchDetailSheet
 import com.buylist.app.ui.screens.ItemDetailOverlay
 import com.buylist.app.ui.screens.PriorityQueueScreen
+import com.buylist.app.ui.screens.ProductSearchScreen
 import com.buylist.app.ui.screens.RecurringStockScreen
 import com.buylist.app.ui.screens.SettingsScreen
 import com.buylist.app.ui.state.AppTab
@@ -98,10 +100,12 @@ fun BuyListAppRoot(
         val snackbarHostState = remember { SnackbarHostState() }
 
         val queueListState = rememberLazyListState()
+        val searchListState = rememberLazyListState()
         val stockListState = rememberLazyListState()
         val settingsListState = rememberLazyListState()
         val activeListState = when (uiState.activeTab) {
             AppTab.QUEUE -> queueListState
+            AppTab.SEARCH -> searchListState
             AppTab.STOCK_AND_HISTORY -> stockListState
             AppTab.SETTINGS -> settingsListState
         }
@@ -195,6 +199,24 @@ fun BuyListAppRoot(
                             onDeleteItem = viewModel::deleteItemFromQueue,
                             onRefreshPrices = viewModel::refreshQueuePrices,
                             onOpenBatchImport = viewModel::openBatchImportSheet,
+                        )
+                    }
+
+                    AppTab.SEARCH -> {
+                        ProductSearchScreen(
+                            state = uiState.productSearch,
+                            queuedNormalizedUrls = uiState.queuedNormalizedUrls,
+                            listState = searchListState,
+                            onQueryChanged = viewModel::updateProductSearchQuery,
+                            onExecuteSearch = viewModel::executeProductSearch,
+                            onClearSearch = viewModel::clearProductSearch,
+                            onSelectSegment = viewModel::selectProductSearchSegment,
+                            onSelectStoreFilter = viewModel::selectSearchStoreFilter,
+                            onSelectSizeFilter = viewModel::selectSearchSizeFilter,
+                            onSelectSortMode = viewModel::selectSearchSortMode,
+                            onClearLocalFilters = viewModel::clearProductSearchFilters,
+                            onInspectProduct = viewModel::openSearchProductDetail,
+                            onQuickAdd = viewModel::quickAddSearchHit,
                         )
                     }
 
@@ -319,6 +341,26 @@ fun BuyListAppRoot(
                 onExtractUrls = viewModel::extractUrlsForBatch,
                 onDismiss = viewModel::dismissBatchImportSheet,
                 onStartImport = viewModel::startBatchImport,
+            )
+        }
+
+        val searchDetail = uiState.productSearch.detailSheet
+        if (searchDetail != null) {
+            val normalizedUrl = remember(searchDetail.hit.url) {
+                MainViewModel.normalizeComparableUrl(searchDetail.hit.url)
+            }
+            val isAlreadyInQueue = normalizedUrl.isNotEmpty() &&
+                normalizedUrl in uiState.queuedNormalizedUrls
+            ProductSearchDetailSheet(
+                state = searchDetail,
+                categories = uiState.categories,
+                isAlreadyInQueue = isAlreadyInQueue,
+                onDismiss = viewModel::dismissSearchProductDetail,
+                onSelectVariant = viewModel::selectDetailVariant,
+                onSelectKind = viewModel::selectDetailKind,
+                onSelectCategory = viewModel::selectDetailCategory,
+                onAddToQueue = viewModel::addSelectedSearchProductToQueue,
+                onOpenInAddEdit = viewModel::openAddEditFromSearchDetail,
             )
         }
     }
